@@ -1,9 +1,11 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
 import {
   getAuth,
+  getRedirectResult,
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
 import {
@@ -19,6 +21,7 @@ import {
   setDoc,
   Timestamp,
   updateDoc,
+  writeBatch,
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 
 // Konfigurasi project Firebase yang sama dengan aplikasi Android Tabungan MI
@@ -33,6 +36,8 @@ const firebaseConfig = {
 const FIRESTORE_DATABASE_ID = "ai-studio-android-b0bc27b5-96b3-47d2-b269-9be068f97e71";
 const BOOTSTRAPPED_ADMIN_EMAIL = "cirumpak@gmail.com";
 const ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const UNLINKED_ORTU_ID = "belum_tertaut";
+const MAX_BATCH_SIZE = 450;
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
@@ -135,12 +140,24 @@ document.querySelectorAll("[data-jump]").forEach((btn) => {
 });
 
 // Auth Handlers
+getRedirectResult(auth).catch((err) => {
+  if (err?.code === "auth/unauthorized-domain") {
+    authError.textContent =
+      `Domain "${window.location.hostname}" belum diizinkan. Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains.`;
+    authError.classList.remove("hidden");
+  }
+});
+
 document.getElementById("btn-google-signin").addEventListener("click", async () => {
   authError.classList.add("hidden");
+  const provider = new GoogleAuthProvider();
   try {
-    const provider = new GoogleAuthProvider();
     await signInWithPopup(auth, provider);
   } catch (err) {
+    if (err?.code === "auth/popup-blocked") {
+      await signInWithRedirect(auth, provider);
+      return;
+    }
     if (err?.code === "auth/unauthorized-domain") {
       authError.textContent =
         `Domain "${window.location.hostname}" belum diizinkan. Tambahkan domain ini di Firebase Console → Authentication → Settings → Authorized domains.`;
@@ -382,9 +399,19 @@ function renderSiswaTable() {
     tr.appendChild(tdText(s.nama || "-"));
     tr.appendChild(tdText(s.kelas || "-"));
 
-    const ortuUser = userMap.get(s.id_ortu);
-    const ortuLabel = ortuUser ? `${ortuUser.nama} (${s.id_ortu.slice(0, 8)}...)` : s.id_ortu;
-    tr.appendChild(tdText(ortuLabel || "-"));
+    const ortuTd = document.createElement("td");
+    if (!s.id_ortu || s.id_ortu === UNLINKED_ORTU_ID) {
+      const badge = document.createElement("span");
+      badge.className = "badge badge-warning";
+      badge.textContent = "Belum tertaut";
+      ortuTd.appendChild(badge);
+    } else {
+      const ortuUser = userMap.get(s.id_ortu);
+      ortuTd.textContent = ortuUser
+        ? `${ortuUser.nama} (${s.id_ortu.slice(0, 8)}...)`
+        : s.id_ortu;
+    }
+    tr.appendChild(ortuTd);
     tr.appendChild(tdText(formatRupiah(s.saldo), "amount-income"));
 
     const actionTd = document.createElement("td");
@@ -609,7 +636,8 @@ function openSiswaModal(existingSiswa = null) {
     document.getElementById("siswa-nis").value = existingSiswa.nis || "";
     document.getElementById("siswa-nama").value = existingSiswa.nama || "";
     document.getElementById("siswa-kelas").value = existingSiswa.kelas || "";
-    document.getElementById("siswa-id-ortu").value = existingSiswa.id_ortu || "";
+    document.getElementById("siswa-id-ortu").value =
+      existingSiswa.id_ortu === UNLINKED_ORTU_ID ? "" : existingSiswa.id_ortu || "";
     document.getElementById("field-saldo-awal").classList.add("hidden");
   } else {
     document.getElementById("modal-siswa-title").textContent = "Tambah Data Siswa";
@@ -638,11 +666,11 @@ document.getElementById("form-siswa").addEventListener("submit", async (e) => {
   const nis = document.getElementById("siswa-nis").value.trim();
   const nama = document.getElementById("siswa-nama").value.trim();
   const kelas = document.getElementById("siswa-kelas").value.trim().toUpperCase();
-  const idOrtu = document.getElementById("siswa-id-ortu").value.trim();
+  const idOrtu = document.getElementById("siswa-id-ortu").value.trim() || UNLINKED_ORTU_ID;
   const saldo = Number.parseInt(document.getElementById("siswa-saldo").value || "0", 10);
 
   if (!nis || !nama || !kelas || !ID_REGEX.test(idOrtu)) {
-    siswaFormError.textContent = "Pastikan NIS, Nama, Kelas, dan UID Orang Tua terisi dengan format valid.";
+    siswaFormError.textContent = "Pastikan NIS, Nama, Kelas terisi dan UID Orang Tua berformat valid.";
     siswaFormError.classList.remove("hidden");
     return;
   }
@@ -915,4 +943,361 @@ document.getElementById("btn-export-transaksi").addEventListener("click", () => 
     ])
   );
   downloadCsv("riwayat-transaksi-tabungan-mi.csv", rows);
+});
+
+// CSV Import Siswa Helpers & Modal
+const modalImportSiswa = document.getElementById("modal-import-siswa");
+const importCsvFileInput = document.getElementById("import-csv-file");
+const importCsvTextArea = document.getElementById("import-csv-text");
+const importCsvSummary = document.getElementById("import-csv-summary");
+const importCsvErrors = document.getElementById("import-csv-errors");
+const importPreviewWrap = document.getElementById("import-preview-wrap");
+const importPreviewBody = document.getElementById("import-preview-body");
+const btnSubmitImportSiswa = document.getElementById("btn-submit-import-siswa");
+let parsedImportRows = [];
+
+function splitCsvLine(line, delimiter) {
+  const result = [];
+  let current = "";
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (ch === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === delimiter && !inQuotes) {
+      result.push(current);
+      current = "";
+    } else {
+      current += ch;
+    }
+  }
+  result.push(current);
+  return result;
+}
+
+function parseSiswaCsv(rawText) {
+  const cleaned = String(rawText || "").replace(/^\uFEFF/, "");
+  const lines = cleaned
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0);
+
+  if (!lines.length) {
+    return { rows: [], errors: [] };
+  }
+
+  const semiCount = (lines[0].match(/;/g) || []).length;
+  const commaCount = (lines[0].match(/,/g) || []).length;
+  const delimiter = semiCount > commaCount ? ";" : ",";
+
+  const rows = [];
+  const errors = [];
+
+  lines.forEach((line, index) => {
+    const cols = splitCsvLine(line, delimiter);
+    const col0 = (cols[0] || "").trim();
+    const col1 = (cols[1] || "").trim();
+    if (index === 0 && (col0.toLowerCase() === "nis" || col1.toLowerCase() === "nama")) {
+      return;
+    }
+
+    const nis = col0;
+    const nama = col1;
+    const kelas = (cols[2] || "").trim().toUpperCase();
+    const idOrtu = (cols[3] || "").trim() || UNLINKED_ORTU_ID;
+    const saldoDigits = (cols[4] || "").replace(/\D/g, "");
+    const saldo = saldoDigits ? Number.parseInt(saldoDigits, 10) : 0;
+
+    if (!nis || nis.length > 30) {
+      errors.push(`Baris ${index + 1}: NIS wajib 1-30 karakter.`);
+    } else if (!nama || nama.length > 80) {
+      errors.push(`Baris ${index + 1}: Nama siswa wajib 1-80 karakter.`);
+    } else if (!kelas || kelas.length > 20) {
+      errors.push(`Baris ${index + 1}: Kelas wajib 1-20 karakter.`);
+    } else if (!ID_REGEX.test(idOrtu)) {
+      errors.push(`Baris ${index + 1}: UID Orang Tua tidak valid.`);
+    } else if (!Number.isFinite(saldo) || saldo < 0 || saldo > 1000000000) {
+      errors.push(`Baris ${index + 1}: Saldo tidak valid.`);
+    } else {
+      rows.push({ nis, nama, kelas, id_ortu: idOrtu, saldo });
+    }
+  });
+
+  return { rows, errors };
+}
+
+function updateImportPreview() {
+  const { rows, errors } = parseSiswaCsv(importCsvTextArea.value);
+  parsedImportRows = rows;
+  btnSubmitImportSiswa.disabled = rows.length === 0;
+  btnSubmitImportSiswa.textContent = rows.length ? `Impor ${rows.length} Siswa` : "Impor Siswa";
+
+  importCsvSummary.textContent = rows.length
+    ? `${rows.length} data siswa valid siap diimpor.`
+    : importCsvTextArea.value.trim()
+      ? "Belum ada baris valid yang siap diimpor."
+      : "";
+
+  if (errors.length) {
+    const shown = errors.slice(0, 4).join(" | ");
+    importCsvErrors.textContent =
+      errors.length > 4 ? `${shown} (+${errors.length - 4} baris lain)` : shown;
+    importCsvErrors.classList.remove("hidden");
+  } else {
+    importCsvErrors.classList.add("hidden");
+  }
+
+  importPreviewBody.replaceChildren();
+  if (!rows.length) {
+    importPreviewWrap.classList.add("hidden");
+    return;
+  }
+
+  importPreviewWrap.classList.remove("hidden");
+  rows.slice(0, 50).forEach((r) => {
+    const tr = document.createElement("tr");
+    tr.appendChild(tdText(r.nis));
+    tr.appendChild(tdText(r.nama));
+    tr.appendChild(tdText(r.kelas));
+    tr.appendChild(tdText(r.id_ortu === UNLINKED_ORTU_ID ? "Belum tertaut" : r.id_ortu));
+    tr.appendChild(tdText(formatRupiah(r.saldo), "amount-income"));
+    importPreviewBody.appendChild(tr);
+  });
+}
+
+document.getElementById("btn-open-import-siswa").addEventListener("click", () => {
+  importCsvFileInput.value = "";
+  importCsvTextArea.value = "";
+  parsedImportRows = [];
+  updateImportPreview();
+  modalImportSiswa.showModal();
+});
+
+document.getElementById("btn-cancel-import-siswa").addEventListener("click", () => {
+  modalImportSiswa.close();
+});
+
+document.getElementById("btn-download-csv-template").addEventListener("click", () => {
+  downloadCsv("template-import-siswa.csv", [
+    ["nis", "nama", "kelas", "id_ortu", "saldo"],
+    ["2026001", "Ahmad Zaid", "1A", "", "50000"],
+    ["2026002", "Siti Fatimah", "1A", "", "25000"],
+  ]);
+});
+
+importCsvFileInput.addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  if (!file) return;
+  try {
+    importCsvTextArea.value = await file.text();
+    updateImportPreview();
+  } catch (err) {
+    importCsvErrors.textContent = `Gagal membaca file: ${err?.message || err}`;
+    importCsvErrors.classList.remove("hidden");
+  }
+});
+
+importCsvTextArea.addEventListener("input", updateImportPreview);
+
+document.getElementById("form-import-siswa").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  if (!parsedImportRows.length) return;
+  btnSubmitImportSiswa.disabled = true;
+
+  try {
+    for (let i = 0; i < parsedImportRows.length; i += MAX_BATCH_SIZE) {
+      const chunk = parsedImportRows.slice(i, i + MAX_BATCH_SIZE);
+      const batch = writeBatch(db);
+      chunk.forEach((row) => {
+        const ref = doc(collection(db, "siswa"));
+        batch.set(ref, {
+          nis: row.nis,
+          nama: row.nama,
+          kelas: row.kelas,
+          id_ortu: row.id_ortu,
+          saldo: row.saldo,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    }
+    showToast(`${parsedImportRows.length} data siswa berhasil diimpor.`);
+    modalImportSiswa.close();
+  } catch (err) {
+    importCsvErrors.textContent = err?.message || "Gagal mengimpor data siswa.";
+    importCsvErrors.classList.remove("hidden");
+    btnSubmitImportSiswa.disabled = false;
+  }
+});
+
+// Naik Kelas Helpers & Modal
+const modalNaikKelas = document.getElementById("modal-naik-kelas");
+const naikKelasAsalSelect = document.getElementById("naik-kelas-asal");
+const naikKelasTujuanInput = document.getElementById("naik-kelas-tujuan");
+const naikKelasListEl = document.getElementById("naik-kelas-list");
+const naikKelasCountEl = document.getElementById("naik-kelas-count");
+const naikKelasErrorEl = document.getElementById("naik-kelas-error");
+const btnSubmitNaikKelas = document.getElementById("btn-submit-naik-kelas");
+
+function suggestNextClass(currentClass) {
+  const trimmed = String(currentClass || "").trim().toUpperCase();
+  const match = /^([1-6])(.*)$/.exec(trimmed);
+  if (!match) return "";
+  const grade = Number.parseInt(match[1], 10);
+  const suffix = match[2] || "";
+  return grade >= 6 ? "LULUS" : `${grade + 1}${suffix}`;
+}
+
+function updateNaikKelasCounter() {
+  const checkboxes = naikKelasListEl.querySelectorAll('input[type="checkbox"]');
+  const checkedCount = Array.from(checkboxes).filter((cb) => cb.checked).length;
+  naikKelasCountEl.textContent = `${checkedCount}/${checkboxes.length} siswa terpilih`;
+  btnSubmitNaikKelas.disabled = checkedCount === 0;
+  btnSubmitNaikKelas.textContent = checkedCount > 0 ? `Proses (${checkedCount} Siswa)` : "Proses Naik Kelas";
+}
+
+function renderNaikKelasChecklist(kelasAsal) {
+  naikKelasListEl.replaceChildren();
+  const students = state.siswa.filter((s) => (s.kelas || "").toUpperCase() === kelasAsal);
+  if (!students.length) {
+    const empty = document.createElement("div");
+    empty.className = "muted-sm";
+    empty.style.padding = "12px";
+    empty.textContent = "Tidak ada siswa di kelas ini.";
+    naikKelasListEl.appendChild(empty);
+    updateNaikKelasCounter();
+    return;
+  }
+
+  students.forEach((s) => {
+    const label = document.createElement("label");
+    label.className = "checklist-item";
+
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.checked = true;
+    cb.value = s.id;
+    cb.addEventListener("change", () => {
+      naikKelasErrorEl.classList.add("hidden");
+      updateNaikKelasCounter();
+    });
+
+    const info = document.createElement("div");
+    const nameDiv = document.createElement("div");
+    nameDiv.style.fontWeight = "600";
+    nameDiv.textContent = s.nama;
+
+    const metaDiv = document.createElement("div");
+    metaDiv.className = "checklist-meta";
+    metaDiv.textContent = `NIS ${s.nis} • Saldo ${formatRupiah(s.saldo)}`;
+
+    info.append(nameDiv, metaDiv);
+    label.append(cb, info);
+    naikKelasListEl.appendChild(label);
+  });
+
+  updateNaikKelasCounter();
+}
+
+document.getElementById("btn-open-naik-kelas").addEventListener("click", () => {
+  naikKelasErrorEl.classList.add("hidden");
+  const classes = [...new Set(state.siswa.map((s) => (s.kelas || "").trim().toUpperCase()).filter(Boolean))].sort();
+  if (!classes.length) {
+    showToast("Belum ada data siswa untuk diproses naik kelas.");
+    return;
+  }
+
+  naikKelasAsalSelect.replaceChildren();
+  classes.forEach((cls) => {
+    const count = state.siswa.filter((s) => (s.kelas || "").toUpperCase() === cls).length;
+    const opt = document.createElement("option");
+    opt.value = cls;
+    opt.textContent = `Kelas ${cls} (${count} siswa)`;
+    naikKelasAsalSelect.appendChild(opt);
+  });
+
+  const firstClass = classes[0];
+  naikKelasAsalSelect.value = firstClass;
+  naikKelasTujuanInput.value = suggestNextClass(firstClass);
+  renderNaikKelasChecklist(firstClass);
+  modalNaikKelas.showModal();
+});
+
+naikKelasAsalSelect.addEventListener("change", (e) => {
+  naikKelasErrorEl.classList.add("hidden");
+  const selectedClass = e.target.value;
+  naikKelasTujuanInput.value = suggestNextClass(selectedClass);
+  renderNaikKelasChecklist(selectedClass);
+});
+
+document.getElementById("btn-naik-select-all").addEventListener("click", () => {
+  naikKelasListEl.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+    cb.checked = true;
+  });
+  updateNaikKelasCounter();
+});
+
+document.getElementById("btn-naik-clear-all").addEventListener("click", () => {
+  naikKelasListEl.querySelectorAll('input[type="checkbox"]').forEach((cb) => {
+    cb.checked = false;
+  });
+  updateNaikKelasCounter();
+});
+
+document.getElementById("btn-cancel-naik-kelas").addEventListener("click", () => {
+  modalNaikKelas.close();
+});
+
+document.getElementById("form-naik-kelas").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  naikKelasErrorEl.classList.add("hidden");
+
+  const kelasAsal = naikKelasAsalSelect.value.trim().toUpperCase();
+  const kelasTujuan = naikKelasTujuanInput.value.trim().toUpperCase();
+  const selectedIds = Array.from(
+    naikKelasListEl.querySelectorAll('input[type="checkbox"]:checked')
+  ).map((cb) => cb.value);
+
+  if (!kelasTujuan || kelasTujuan.length > 20) {
+    naikKelasErrorEl.textContent = "Kelas tujuan wajib diisi (1-20 karakter).";
+    naikKelasErrorEl.classList.remove("hidden");
+    return;
+  }
+  if (kelasTujuan === kelasAsal) {
+    naikKelasErrorEl.textContent = "Kelas tujuan harus berbeda dari kelas asal.";
+    naikKelasErrorEl.classList.remove("hidden");
+    return;
+  }
+  if (!selectedIds.length) {
+    naikKelasErrorEl.textContent = "Pilih minimal satu siswa untuk naik kelas.";
+    naikKelasErrorEl.classList.remove("hidden");
+    return;
+  }
+
+  btnSubmitNaikKelas.disabled = true;
+  try {
+    for (let i = 0; i < selectedIds.length; i += MAX_BATCH_SIZE) {
+      const chunk = selectedIds.slice(i, i + MAX_BATCH_SIZE);
+      const batch = writeBatch(db);
+      chunk.forEach((siswaId) => {
+        batch.update(doc(db, "siswa", siswaId), {
+          kelas: kelasTujuan,
+          updatedAt: serverTimestamp(),
+        });
+      });
+      await batch.commit();
+    }
+    showToast(`${selectedIds.length} siswa berhasil naik ke kelas ${kelasTujuan}.`);
+    modalNaikKelas.close();
+  } catch (err) {
+    naikKelasErrorEl.textContent = err?.message || "Gagal memproses naik kelas.";
+    naikKelasErrorEl.classList.remove("hidden");
+    updateNaikKelasCounter();
+  }
 });

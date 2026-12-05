@@ -146,6 +146,8 @@
             <select id="filter-kelas-siswa" class="input select-sm">
               <option value="">Semua Kelas</option>
             </select>
+            <button id="btn-open-import-siswa" class="btn btn-primary btn-sm" type="button">Impor CSV</button>
+            <button id="btn-open-naik-kelas" class="btn btn-ghost btn-sm" type="button">Naik Kelas</button>
             <button id="btn-export-siswa" class="btn btn-outline btn-sm" type="button">Ekspor CSV</button>
           </div>
           <div class="table-wrap">
@@ -273,8 +275,8 @@
         </select>
       </label>
       <label class="field">
-        <span>UID Orang Tua (id_ortu)</span>
-        <input id="siswa-id-ortu" class="input" type="text" required maxlength="128" placeholder="Tempel UID akun orang tua" />
+        <span>UID Orang Tua (id_ortu — opsional)</span>
+        <input id="siswa-id-ortu" class="input" type="text" maxlength="128" placeholder="Kosongkan jika akun orang tua belum mendaftar" />
       </label>
       <label id="field-saldo-awal" class="field">
         <span>Saldo Awal (Rp)</span>
@@ -360,6 +362,95 @@
       <div class="modal-actions">
         <button id="btn-cancel-trx" class="btn btn-outline" type="button">Batal</button>
         <button id="btn-submit-trx" class="btn btn-income" type="submit">Simpan Transaksi</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: IMPOR CSV SISWA -->
+  <dialog id="modal-import-siswa" class="modal modal-lg">
+    <form id="form-import-siswa" method="dialog" class="modal-card">
+      <h3>Impor Data Siswa (CSV)</h3>
+      <div class="info-box">
+        <div><strong>Format kolom:</strong> <code>nis,nama,kelas,id_ortu,saldo</code></div>
+        <div class="muted-sm">
+          Mendukung pemisah koma (<code>,</code>) maupun titik koma (<code>;</code>) dari Excel.
+          Kolom <code>id_ortu</code> dan <code>saldo</code> boleh dikosongkan.
+        </div>
+      </div>
+
+      <div class="toolbar" style="margin-bottom: 0;">
+        <button id="btn-download-csv-template" class="btn btn-outline btn-sm" type="button">Unduh Template CSV</button>
+        <input id="import-csv-file" class="input" type="file" accept=".csv,text/csv,text/plain" />
+      </div>
+
+      <label class="field">
+        <span>Isi Data CSV (pilih file di atas atau tempel langsung di sini)</span>
+        <textarea
+          id="import-csv-text"
+          class="input textarea"
+          rows="5"
+          placeholder="nis,nama,kelas,id_ortu,saldo&#10;2026001,Ahmad Zaid,1A,,50000&#10;2026002,Siti Fatimah,1A,,25000"
+        ></textarea>
+      </label>
+
+      <div id="import-csv-summary" class="muted-sm"></div>
+      <div id="import-csv-errors" class="alert alert-error hidden"></div>
+
+      <div id="import-preview-wrap" class="table-wrap preview-wrap hidden">
+        <table>
+          <thead>
+            <tr>
+              <th>NIS</th>
+              <th>Nama Siswa</th>
+              <th>Kelas</th>
+              <th>Orang Tua</th>
+              <th>Saldo Awal</th>
+            </tr>
+          </thead>
+          <tbody id="import-preview-body"></tbody>
+        </table>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-cancel-import-siswa" class="btn btn-outline" type="button">Batal</button>
+        <button id="btn-submit-import-siswa" class="btn btn-primary" type="submit" disabled>Impor Siswa</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: NAIK KELAS -->
+  <dialog id="modal-naik-kelas" class="modal modal-lg">
+    <form id="form-naik-kelas" method="dialog" class="modal-card">
+      <h3>Naik Kelas Tahun Ajaran Baru</h3>
+      <p class="muted-sm" style="margin-top: -6px;">
+        Pindahkan siswa secara massal ke kelas berikutnya. Hapus centang untuk siswa yang tinggal kelas. Saldo tabungan dan riwayat transaksi lama tetap aman.
+      </p>
+
+      <div class="toolbar" style="margin-bottom: 0;">
+        <label class="field" style="flex: 1;">
+          <span>Kelas Asal</span>
+          <select id="naik-kelas-asal" class="input" required></select>
+        </label>
+        <label class="field" style="flex: 1;">
+          <span>Kelas Tujuan (contoh: 2A / LULUS)</span>
+          <input id="naik-kelas-tujuan" class="input" type="text" required maxlength="20" placeholder="Contoh: 2A" />
+        </label>
+      </div>
+
+      <div class="card-header" style="margin-bottom: 0;">
+        <span id="naik-kelas-count" class="muted-sm">0 siswa terpilih</span>
+        <div class="row-actions">
+          <button id="btn-naik-select-all" class="btn btn-ghost btn-sm" type="button">Pilih Semua</button>
+          <button id="btn-naik-clear-all" class="btn btn-outline btn-sm" type="button">Kosongkan</button>
+        </div>
+      </div>
+
+      <div id="naik-kelas-list" class="checklist-box"></div>
+
+      <div id="naik-kelas-error" class="alert alert-error hidden"></div>
+      <div class="modal-actions">
+        <button id="btn-cancel-naik-kelas" class="btn btn-outline" type="button">Batal</button>
+        <button id="btn-submit-naik-kelas" class="btn btn-primary" type="submit">Proses Naik Kelas</button>
       </div>
     </form>
   </dialog>

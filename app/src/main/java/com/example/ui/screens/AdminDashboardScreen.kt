@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -22,18 +23,18 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.SupervisorAccount
+import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,9 +71,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.TabunganRepository
 import com.example.data.model.AppUser
 import com.example.data.model.JenisTransaksi
 import com.example.data.model.Siswa
@@ -102,6 +103,9 @@ fun AdminDashboardScreen(
     feedback: ActionFeedback,
     onClearFeedback: () -> Unit,
     onAddSiswa: (nis: String, nama: String, kelas: String, idOrtu: String, saldoAwal: Long, onSuccess: () -> Unit) -> Unit,
+    onUpdateSiswa: (siswaId: String, nis: String, nama: String, kelas: String, idOrtu: String, onSuccess: () -> Unit) -> Unit,
+    onImportSiswaBatch: (rows: List<TabunganRepository.SiswaImportRow>, onSuccess: () -> Unit) -> Unit,
+    onNaikKelas: (siswaIds: List<String>, kelasTujuan: String, onSuccess: () -> Unit) -> Unit,
     onDeleteSiswa: (siswaId: String) -> Unit,
     onSaveUserRole: (uid: String, nama: String, role: UserRole, kelas: String, email: String?, onSuccess: () -> Unit) -> Unit,
     onDeleteUser: (uid: String) -> Unit,
@@ -112,6 +116,9 @@ fun AdminDashboardScreen(
     var showTransaksiSheet by remember { mutableStateOf(false) }
     var preselectedSiswa by remember { mutableStateOf<Siswa?>(null) }
     var showAddSiswaDialog by remember { mutableStateOf(false) }
+    var editingSiswa by remember { mutableStateOf<Siswa?>(null) }
+    var showImportSiswaDialog by remember { mutableStateOf(false) }
+    var showNaikKelasDialog by remember { mutableStateOf(false) }
     var editingUser by remember { mutableStateOf<AppUser?>(null) }
     var showAddGuruDialog by remember { mutableStateOf(false) }
     var pendingDeleteSiswa by remember { mutableStateOf<Siswa?>(null) }
@@ -146,14 +153,48 @@ fun AdminDashboardScreen(
         )
     }
 
-    if (showAddSiswaDialog) {
-        AddSiswaDialog(
+    if (showAddSiswaDialog || editingSiswa != null) {
+        AddEditSiswaDialog(
+            initialSiswa = editingSiswa,
             ortuCandidates = usersList.filter { it.userRole == UserRole.ORTU },
             isSubmitting = feedback.isSubmitting,
-            onDismiss = { showAddSiswaDialog = false },
-            onConfirm = { nis, nama, kelas, idOrtu, saldoAwal ->
+            onDismiss = {
+                showAddSiswaDialog = false
+                editingSiswa = null
+            },
+            onConfirmAdd = { nis, nama, kelas, idOrtu, saldoAwal ->
                 onAddSiswa(nis, nama, kelas, idOrtu, saldoAwal) {
                     showAddSiswaDialog = false
+                }
+            },
+            onConfirmEdit = { siswaId, nis, nama, kelas, idOrtu ->
+                onUpdateSiswa(siswaId, nis, nama, kelas, idOrtu) {
+                    editingSiswa = null
+                }
+            }
+        )
+    }
+
+    if (showImportSiswaDialog) {
+        ImportSiswaDialog(
+            isSubmitting = feedback.isSubmitting,
+            onDismiss = { showImportSiswaDialog = false },
+            onConfirmImport = { rows ->
+                onImportSiswaBatch(rows) {
+                    showImportSiswaDialog = false
+                }
+            }
+        )
+    }
+
+    if (showNaikKelasDialog) {
+        NaikKelasDialog(
+            siswaList = siswaList,
+            isSubmitting = feedback.isSubmitting,
+            onDismiss = { showNaikKelasDialog = false },
+            onConfirmNaikKelas = { siswaIds, kelasTujuan ->
+                onNaikKelas(siswaIds, kelasTujuan) {
+                    showNaikKelasDialog = false
                 }
             }
         )
@@ -389,21 +430,57 @@ fun AdminDashboardScreen(
 
                             AdminTab.SISWA -> {
                                 item {
-                                    Button(
-                                        onClick = { showAddSiswaDialog = true },
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(56.dp)
-                                            .testTag("admin_tambah_siswa_button")
-                                    ) {
-                                        Icon(Icons.Default.PersonAdd, contentDescription = null)
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = "Tambah Data Siswa",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Button(
+                                            onClick = {
+                                                editingSiswa = null
+                                                showAddSiswaDialog = true
+                                            },
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(56.dp)
+                                                .testTag("admin_tambah_siswa_button")
+                                        ) {
+                                            Icon(Icons.Default.PersonAdd, contentDescription = null)
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = "Tambah Data Siswa",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { showImportSiswaDialog = true },
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_import_csv_button")
+                                            ) {
+                                                Icon(Icons.Default.UploadFile, contentDescription = null)
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Impor CSV", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { showNaikKelasDialog = true },
+                                                enabled = siswaList.isNotEmpty(),
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("admin_naik_kelas_button")
+                                            ) {
+                                                Icon(Icons.AutoMirrored.Filled.TrendingUp, contentDescription = null)
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text("Naik Kelas", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
+                                        }
                                     }
                                 }
 
@@ -427,7 +504,7 @@ fun AdminDashboardScreen(
                                             item {
                                                 EmptyStateCard(
                                                     title = "Belum Ada Data Siswa",
-                                                    message = "Tekan tombol Tambah Data Siswa untuk mendaftarkan siswa dan menautkan UID Orang Tua."
+                                                    message = "Tekan Tambah Data Siswa atau Impor CSV untuk mendaftarkan siswa madrasah."
                                                 )
                                             }
                                         } else {
@@ -438,6 +515,7 @@ fun AdminDashboardScreen(
                                                         preselectedSiswa = siswa
                                                         showTransaksiSheet = true
                                                     },
+                                                    onEditClick = { editingSiswa = siswa },
                                                     onDeleteClick = { pendingDeleteSiswa = siswa }
                                                 )
                                             }
@@ -517,8 +595,10 @@ fun AdminDashboardScreen(
 private fun AdminSiswaCard(
     siswa: Siswa,
     onTransaksiClick: () -> Unit,
+    onEditClick: () -> Unit,
     onDeleteClick: () -> Unit,
 ) {
+    val isOrtuUnlinked = siswa.id_ortu.isBlank() || siswa.id_ortu == TabunganRepository.UNLINKED_ORTU_ID
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = MaterialTheme.shapes.medium,
@@ -548,9 +628,9 @@ private fun AdminSiswaCard(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "ID Orang Tua: ${siswa.id_ortu}",
+                        text = if (isOrtuUnlinked) "Orang Tua: Belum tertaut" else "ID Orang Tua: ${siswa.id_ortu}",
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isOrtuUnlinked) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -565,7 +645,7 @@ private fun AdminSiswaCard(
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Button(
@@ -576,6 +656,18 @@ private fun AdminSiswaCard(
                         .height(48.dp)
                 ) {
                     Text("Catat Transaksi", style = MaterialTheme.typography.labelLarge)
+                }
+                IconButton(
+                    onClick = onEditClick,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("edit_siswa_${siswa.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Edit siswa ${siswa.nama}",
+                        tint = MaterialTheme.colorScheme.primary
+                    )
                 }
                 IconButton(
                     onClick = onDeleteClick,
@@ -685,132 +777,7 @@ private fun AdminUserCard(
     }
 }
 
-@Composable
-private fun AddSiswaDialog(
-    ortuCandidates: List<AppUser>,
-    isSubmitting: Boolean,
-    onDismiss: () -> Unit,
-    onConfirm: (nis: String, nama: String, kelas: String, idOrtu: String, saldoAwal: Long) -> Unit,
-) {
-    var nis by remember { mutableStateOf("") }
-    var nama by remember { mutableStateOf("") }
-    var kelas by remember { mutableStateOf("") }
-    var idOrtu by remember { mutableStateOf("") }
-    var saldoAwalText by remember { mutableStateOf("0") }
-    var ortuPickerExpanded by remember { mutableStateOf(false) }
-    var errorMsg by remember { mutableStateOf<String?>(null) }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Tambah Siswa Baru", style = MaterialTheme.typography.titleLarge) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                OutlinedTextField(
-                    value = nis,
-                    onValueChange = { nis = it; errorMsg = null },
-                    label = { Text("NIS") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_siswa_nis")
-                )
-                OutlinedTextField(
-                    value = nama,
-                    onValueChange = { nama = it; errorMsg = null },
-                    label = { Text("Nama Lengkap Siswa") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_siswa_nama")
-                )
-                OutlinedTextField(
-                    value = kelas,
-                    onValueChange = { kelas = it.uppercase(); errorMsg = null },
-                    label = { Text("Kelas (contoh: 1A)") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_siswa_kelas")
-                )
-
-                if (ortuCandidates.isNotEmpty()) {
-                    Box {
-                        OutlinedButton(
-                            onClick = { ortuPickerExpanded = true },
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Pilih dari Daftar Orang Tua", modifier = Modifier.weight(1f))
-                            Icon(Icons.Default.ExpandMore, contentDescription = null)
-                        }
-                        DropdownMenu(
-                            expanded = ortuPickerExpanded,
-                            onDismissRequest = { ortuPickerExpanded = false }
-                        ) {
-                            ortuCandidates.forEach { ortu ->
-                                DropdownMenuItem(
-                                    text = { Text("${ortu.nama} (${ortu.email.ifBlank { ortu.uid.take(8) }})") },
-                                    onClick = {
-                                        idOrtu = ortu.uid
-                                        ortuPickerExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = idOrtu,
-                    onValueChange = { idOrtu = it; errorMsg = null },
-                    label = { Text("UID Orang Tua (id_ortu)") },
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("input_siswa_id_ortu")
-                )
-                OutlinedTextField(
-                    value = saldoAwalText,
-                    onValueChange = { saldoAwalText = it.filter(Char::isDigit) },
-                    label = { Text("Saldo Awal (Rp)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (errorMsg != null) {
-                    Text(
-                        text = errorMsg.orEmpty(),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            Button(
-                enabled = !isSubmitting,
-                onClick = {
-                    val saldo = saldoAwalText.toLongOrNull() ?: 0L
-                    when {
-                        nis.isBlank() -> errorMsg = "NIS wajib diisi."
-                        nama.isBlank() -> errorMsg = "Nama siswa wajib diisi."
-                        kelas.isBlank() -> errorMsg = "Kelas wajib diisi."
-                        idOrtu.isBlank() -> errorMsg = "UID Orang Tua wajib diisi."
-                        else -> onConfirm(nis, nama, kelas, idOrtu, saldo)
-                    }
-                },
-                modifier = Modifier.testTag("simpan_siswa_button")
-            ) {
-                Text("Simpan")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Batal") }
-        }
-    )
-}
 
 @Composable
 private fun SaveUserRoleDialog(

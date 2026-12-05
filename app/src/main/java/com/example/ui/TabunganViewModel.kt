@@ -266,6 +266,160 @@ class TabunganViewModel(
         }
     }
 
+    fun updateSiswa(
+        siswaId: String,
+        nis: String,
+        nama: String,
+        kelas: String,
+        idOrtu: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _feedback.value = ActionFeedback(isSubmitting = true)
+            repository.updateSiswa(siswaId, nis, nama, kelas, idOrtu)
+                .onSuccess {
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        successMessage = "Data siswa berhasil diperbarui."
+                    )
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        errorMessage = err.localizedMessage ?: "Gagal memperbarui siswa."
+                    )
+                }
+        }
+    }
+
+    fun importSiswaBatch(
+        rows: List<TabunganRepository.SiswaImportRow>,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _feedback.value = ActionFeedback(isSubmitting = true)
+            repository.importSiswaBatch(rows)
+                .onSuccess { count ->
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        successMessage = "$count data siswa berhasil diimpor."
+                    )
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        errorMessage = err.localizedMessage ?: "Gagal mengimpor data siswa."
+                    )
+                }
+        }
+    }
+
+    fun naikKelas(
+        siswaIds: List<String>,
+        kelasTujuan: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _feedback.value = ActionFeedback(isSubmitting = true)
+            repository.naikKelasBatch(siswaIds, kelasTujuan)
+                .onSuccess { count ->
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        successMessage = "$count siswa berhasil naik ke kelas ${kelasTujuan.trim().uppercase()}."
+                    )
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        errorMessage = err.localizedMessage ?: "Gagal memproses naik kelas."
+                    )
+                }
+        }
+    }
+
+    companion object {
+        fun parseSiswaCsv(rawText: String): Pair<List<TabunganRepository.SiswaImportRow>, List<String>> {
+            val rows = mutableListOf<TabunganRepository.SiswaImportRow>()
+            val errors = mutableListOf<String>()
+            val lines = rawText.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .toList()
+
+            if (lines.isEmpty()) {
+                return emptyList<TabunganRepository.SiswaImportRow>() to listOf("Teks CSV masih kosong.")
+            }
+
+            val delimiter = if (lines.first().count { it == ';' } > lines.first().count { it == ',' }) ';' else ','
+            lines.forEachIndexed { index, line ->
+                val cols = splitCsvLine(line, delimiter)
+                val firstCol = cols.getOrNull(0)?.trim().orEmpty()
+                val secondCol = cols.getOrNull(1)?.trim().orEmpty()
+                if (index == 0 && (firstCol.equals("nis", ignoreCase = true) || secondCol.equals("nama", ignoreCase = true))) {
+                    return@forEachIndexed
+                }
+                val nis = firstCol
+                val nama = secondCol
+                val kelas = cols.getOrNull(2)?.trim()?.uppercase().orEmpty()
+                val idOrtu = cols.getOrNull(3)?.trim().orEmpty().ifBlank { TabunganRepository.UNLINKED_ORTU_ID }
+                val saldoRaw = cols.getOrNull(4)?.trim()?.filter(Char::isDigit).orEmpty()
+                val saldo = saldoRaw.toLongOrNull() ?: 0L
+
+                when {
+                    nis.isEmpty() || nis.length > 30 ->
+                        errors.add("Baris ${index + 1}: NIS wajib 1-30 karakter.")
+                    nama.isEmpty() || nama.length > 80 ->
+                        errors.add("Baris ${index + 1}: Nama siswa wajib 1-80 karakter.")
+                    kelas.isEmpty() || kelas.length > 20 ->
+                        errors.add("Baris ${index + 1}: Kelas wajib 1-20 karakter.")
+                    !idOrtu.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) ->
+                        errors.add("Baris ${index + 1}: UID Orang Tua tidak valid.")
+                    else -> rows.add(TabunganRepository.SiswaImportRow(nis, nama, kelas, idOrtu, saldo))
+                }
+            }
+            return rows to errors
+        }
+
+        private fun splitCsvLine(line: String, delimiter: Char): List<String> {
+            val result = mutableListOf<String>()
+            val current = StringBuilder()
+            var inQuotes = false
+            var i = 0
+            while (i < line.length) {
+                val ch = line[i]
+                when {
+                    ch == '"' -> {
+                        if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+                            current.append('"')
+                            i++
+                        } else {
+                            inQuotes = !inQuotes
+                        }
+                    }
+                    ch == delimiter && !inQuotes -> {
+                        result.add(current.toString())
+                        current.clear()
+                    }
+                    else -> current.append(ch)
+                }
+                i++
+            }
+            result.add(current.toString())
+            return result
+        }
+
+        fun suggestNextClass(currentClass: String): String {
+            val trimmed = currentClass.trim().uppercase()
+            val match = Regex("^([1-6])(.*)$").find(trimmed) ?: return ""
+            val grade = match.groupValues[1].toIntOrNull() ?: return ""
+            val suffix = match.groupValues[2]
+            return if (grade >= 6) "LULUS" else "${grade + 1}$suffix"
+        }
+    }
+
     fun catatTransaksi(
         siswa: Siswa,
         nominal: Long,

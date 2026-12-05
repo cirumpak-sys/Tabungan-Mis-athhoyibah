@@ -358,6 +358,122 @@ class TabunganRepository(
         }
     }
 
+    suspend fun updateSiswa(
+        siswaId: String,
+        nis: String,
+        nama: String,
+        kelas: String,
+        idOrtu: String,
+    ): Result<Unit> {
+        val cleanNis = nis.trim()
+        val cleanNama = nama.trim()
+        val cleanKelas = kelas.trim().uppercase()
+        val cleanOrtu = idOrtu.trim().ifBlank { UNLINKED_ORTU_ID }
+        val docPath = "siswa/$siswaId"
+        return try {
+            requireUserId()
+            require(isValidFirestoreId(siswaId)) { "ID siswa tidak valid." }
+            require(cleanNis.length in 1..30) { "NIS harus 1 hingga 30 karakter." }
+            require(cleanNama.length in 1..80) { "Nama siswa harus 1 hingga 80 karakter." }
+            require(cleanKelas.length in 1..20) { "Kelas harus 1 hingga 20 karakter." }
+            require(isValidFirestoreId(cleanOrtu)) { "UID Orang Tua (id_ortu) tidak valid." }
+
+            db.collection("siswa").document(siswaId).update(
+                mapOf(
+                    "nis" to cleanNis,
+                    "nama" to cleanNama,
+                    "kelas" to cleanKelas,
+                    "id_ortu" to cleanOrtu,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun importSiswaBatch(rows: List<SiswaImportRow>): Result<Int> {
+        return try {
+            requireUserId()
+            require(rows.isNotEmpty()) { "Tidak ada data siswa valid untuk diimpor." }
+            val validated = rows.map { row ->
+                val cleanNis = row.nis.trim()
+                val cleanNama = row.nama.trim()
+                val cleanKelas = row.kelas.trim().uppercase()
+                val cleanOrtu = row.idOrtu.trim().ifBlank { UNLINKED_ORTU_ID }
+                require(cleanNis.length in 1..30) { "NIS tidak valid: ${row.nis}" }
+                require(cleanNama.length in 1..80) { "Nama tidak valid: ${row.nama}" }
+                require(cleanKelas.length in 1..20) { "Kelas tidak valid: ${row.kelas}" }
+                require(isValidFirestoreId(cleanOrtu)) { "UID Orang Tua tidak valid: $cleanOrtu" }
+                require(row.saldo in 0L..1_000_000_000L) { "Saldo tidak valid untuk ${row.nama}" }
+                SiswaImportRow(cleanNis, cleanNama, cleanKelas, cleanOrtu, row.saldo)
+            }
+
+            validated.chunked(MAX_BATCH_SIZE).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { item ->
+                    val ref = db.collection("siswa").document()
+                    batch.set(
+                        ref,
+                        mapOf(
+                            "nis" to item.nis,
+                            "nama" to item.nama,
+                            "kelas" to item.kelas,
+                            "id_ortu" to item.idOrtu,
+                            "saldo" to item.saldo,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(validated.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, "siswa")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun naikKelasBatch(siswaIds: List<String>, kelasTujuan: String): Result<Int> {
+        val cleanTujuan = kelasTujuan.trim().uppercase()
+        return try {
+            requireUserId()
+            require(siswaIds.isNotEmpty()) { "Pilih minimal satu siswa untuk naik kelas." }
+            require(cleanTujuan.length in 1..20) { "Kelas tujuan harus 1 hingga 20 karakter." }
+            siswaIds.forEach { id ->
+                require(isValidFirestoreId(id)) { "ID siswa tidak valid: $id" }
+            }
+
+            siswaIds.chunked(MAX_BATCH_SIZE).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { siswaId ->
+                    val ref = db.collection("siswa").document(siswaId)
+                    batch.update(
+                        ref,
+                        mapOf(
+                            "kelas" to cleanTujuan,
+                            "updatedAt" to FieldValue.serverTimestamp(),
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+            Result.success(siswaIds.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, "siswa")
+            Result.failure(e)
+        }
+    }
+
     // --- TRANSAKSI (SETOR / TARIK) ---
     suspend fun catatTransaksi(
         siswa: Siswa,
@@ -452,8 +568,18 @@ class TabunganRepository(
             .collect { emit(it) }
     }
 
+    data class SiswaImportRow(
+        val nis: String,
+        val nama: String,
+        val kelas: String,
+        val idOrtu: String,
+        val saldo: Long,
+    )
+
     companion object {
         private const val BOOTSTRAPPED_ADMIN_EMAIL = "cirumpak@gmail.com"
+        const val UNLINKED_ORTU_ID = "belum_tertaut"
+        private const val MAX_BATCH_SIZE = 450
 
         fun unwrapFirestoreException(error: Throwable): FirebaseFirestoreException? {
             return generateSequence(error) { it.cause }

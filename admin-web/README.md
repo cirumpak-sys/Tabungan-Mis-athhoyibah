@@ -7,12 +7,11 @@ Folder ini berisi website Admin statis (`index.html`, `styles.css`, `app.js`) ya
 
 ## Cara Publikasi ke GitHub Pages (URL Publik Gratis)
 
-1. Di AI Studio, buka menu **Settings → Push to GitHub** untuk mengunggah proyek ini ke repositori GitHub Anda.
-2. Buka repositori GitHub Anda → **Settings → Pages**.
-3. Pada bagian **Build and deployment → Source**, pilih **GitHub Actions** (workflow `.github/workflows/deploy-admin-web.yml` sudah disiapkan di proyek ini).
-4. Setelah workflow selesai berjalan di tab **Actions**, URL publik Anda akan aktif di:
-   `https://<username-github>.github.io/<nama-repo>/`
-5. **Penting untuk Google Sign-In:** Buka Firebase Console (`gen-lang-client-0708734177`) → **Authentication → Settings → Authorized domains** → klik **Add domain** dan masukkan `<username-github>.github.io`.
+1. Di AI Studio, buka menu **Settings → Push to GitHub** dan pilih repositori `cirumpak-sys/Tabungan-Mis-athhoyibah`.
+2. Buka `https://github.com/cirumpak-sys/Tabungan-Mis-athhoyibah/settings/pages`, lalu pada bagian **Build and deployment → Source**, pilih **GitHub Actions**.
+3. Setelah workflow selesai berjalan di tab **Actions**, URL publik Anda akan aktif di:
+   `https://cirumpak-sys.github.io/Tabungan-Mis-athhoyibah/`
+4. **Penting untuk Google Sign-In:** Buka Firebase Console (`gen-lang-client-0708734177`) → **Authentication → Settings → Authorized domains** → klik **Add domain** dan masukkan `cirumpak-sys.github.io`.
 
 ## Cara Menjalankan Secara Lokal
 
