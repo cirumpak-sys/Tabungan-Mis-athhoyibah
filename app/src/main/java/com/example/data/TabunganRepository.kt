@@ -1,0 +1,464 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.example.data.model.AppUser
+import com.example.data.model.JenisTransaksi
+import com.example.data.model.Siswa
+import com.example.data.model.Transaksi
+import com.example.data.model.UserRole
+import com.google.firebase.Firebase
+import com.google.firebase.Timestamp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.Date
+
+class TabunganRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth,
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid?.takeIf { it.isNotBlank() }
+            ?: throw IllegalStateException("Pengguna harus masuk dengan Google terlebih dahulu.")
+    }
+
+    private fun isValidFirestoreId(id: String): Boolean {
+        return id.length in 1..128 && id.matches(Regex("^[a-zA-Z0-9_\\-]+$"))
+    }
+
+    suspend fun ensureCurrentUserProfile(firebaseUser: FirebaseUser): Result<AppUser> {
+        val uid = firebaseUser.uid
+        val docPath = "users/$uid"
+        return try {
+            val docRef = db.collection("users").document(uid)
+            val snapshot = docRef.get().await()
+            if (snapshot.exists()) {
+                val existing = snapshot.toObject(
+                    AppUser::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: AppUser(uid = uid)
+                Result.success(existing)
+            } else {
+                val isBootstrappedAdmin =
+                    firebaseUser.email == BOOTSTRAPPED_ADMIN_EMAIL && firebaseUser.isEmailVerified
+                val defaultRole = if (isBootstrappedAdmin) UserRole.ADMIN else UserRole.ORTU
+                val displayName = firebaseUser.displayName?.trim()?.takeIf { it.isNotEmpty() }
+                    ?.take(80)
+                    ?: firebaseUser.email?.substringBefore("@")?.take(80)
+                    ?: "Pengguna Baru"
+
+                val payload = mutableMapOf<String, Any>(
+                    "uid" to uid,
+                    "role" to defaultRole.wireValue,
+                    "nama" to displayName,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                firebaseUser.email?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                    payload["email"] = it.take(120)
+                }
+
+                docRef.set(payload).await()
+                val created = docRef.get().await().toObject(
+                    AppUser::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ) ?: AppUser(
+                    id = uid,
+                    uid = uid,
+                    role = defaultRole.wireValue,
+                    nama = displayName,
+                    email = firebaseUser.email.orEmpty()
+                )
+                Result.success(created)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    fun observeUserProfile(uid: String): Flow<AppUser?> = flow {
+        require(uid.isNotBlank()) { "UID tidak boleh kosong" }
+        val path = "users/$uid"
+        db.collection("users").document(uid)
+            .snapshots()
+            .map { snap ->
+                if (snap.exists()) {
+                    snap.toObject(
+                        AppUser::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                } else {
+                    null
+                }
+            }
+            .catch { error ->
+                val firestoreError = unwrapFirestoreException(error)
+                if (firestoreError == null && error is CancellationException) throw error
+                val exceptionToLog = firestoreError ?: (error as? Exception)
+                if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                    handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                }
+                throw error
+            }
+            .collect { emit(it) }
+    }
+
+    // --- ADMIN STREAMS ---
+    fun observeAllUsers(currentUid: String): Flow<List<AppUser>> =
+        observeQueryList(
+            path = "users",
+            currentUid = currentUid,
+            queryProvider = { db.collection("users") },
+            mapper = { snap ->
+                snap.toObjects(
+                    AppUser::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedBy { it.nama.lowercase() }
+            }
+        )
+
+    fun observeAllSiswa(currentUid: String): Flow<List<Siswa>> =
+        observeQueryList(
+            path = "siswa",
+            currentUid = currentUid,
+            queryProvider = { db.collection("siswa") },
+            mapper = { snap ->
+                snap.toObjects(
+                    Siswa::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedWith(compareBy<Siswa> { it.kelas }.thenBy { it.nama.lowercase() })
+            }
+        )
+
+    fun observeAllTransaksi(currentUid: String): Flow<List<Transaksi>> =
+        observeQueryList(
+            path = "transaksi",
+            currentUid = currentUid,
+            queryProvider = { db.collection("transaksi") },
+            mapper = { snap ->
+                snap.toObjects(
+                    Transaksi::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.tanggal ?: it.createdAt ?: Timestamp(0, 0) }
+            }
+        )
+
+    // --- GURU STREAMS (scoped strictly to kelas) ---
+    fun observeSiswaByKelas(currentUid: String, kelas: String): Flow<List<Siswa>> =
+        observeQueryList(
+            path = "siswa",
+            currentUid = currentUid,
+            queryProvider = { db.collection("siswa").whereEqualTo("kelas", kelas) },
+            mapper = { snap ->
+                snap.toObjects(
+                    Siswa::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedBy { it.nama.lowercase() }
+            }
+        )
+
+    fun observeTransaksiByKelas(currentUid: String, kelas: String): Flow<List<Transaksi>> =
+        observeQueryList(
+            path = "transaksi",
+            currentUid = currentUid,
+            queryProvider = { db.collection("transaksi").whereEqualTo("kelas", kelas) },
+            mapper = { snap ->
+                snap.toObjects(
+                    Transaksi::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.tanggal ?: it.createdAt ?: Timestamp(0, 0) }
+            }
+        )
+
+    // --- ORANG TUA STREAMS (scoped strictly to id_ortu, read-only) ---
+    fun observeSiswaByOrtu(ortuUid: String): Flow<List<Siswa>> =
+        observeQueryList(
+            path = "siswa",
+            currentUid = ortuUid,
+            queryProvider = { db.collection("siswa").whereEqualTo("id_ortu", ortuUid) },
+            mapper = { snap ->
+                snap.toObjects(
+                    Siswa::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedBy { it.nama.lowercase() }
+            }
+        )
+
+    fun observeTransaksiByOrtu(ortuUid: String): Flow<List<Transaksi>> =
+        observeQueryList(
+            path = "transaksi",
+            currentUid = ortuUid,
+            queryProvider = { db.collection("transaksi").whereEqualTo("id_ortu", ortuUid) },
+            mapper = { snap ->
+                snap.toObjects(
+                    Transaksi::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).sortedByDescending { it.tanggal ?: it.createdAt ?: Timestamp(0, 0) }
+            }
+        )
+
+    // --- ADMIN MUTATIONS ---
+    suspend fun saveUserRole(
+        targetUid: String,
+        nama: String,
+        role: UserRole,
+        kelas: String,
+        email: String? = null,
+    ): Result<Unit> {
+        val cleanUid = targetUid.trim()
+        val cleanNama = nama.trim()
+        val cleanKelas = kelas.trim().uppercase()
+        val cleanEmail = email?.trim()?.takeIf { it.isNotEmpty() }
+        val docPath = "users/$cleanUid"
+        return try {
+            requireUserId()
+            require(isValidFirestoreId(cleanUid)) {
+                "UID hanya boleh berisi huruf, angka, garis bawah, atau tanda hubung (1-128 karakter)."
+            }
+            require(cleanNama.length in 1..80) { "Nama harus 1 hingga 80 karakter." }
+            if (role == UserRole.GURU) {
+                require(cleanKelas.length in 1..20) { "Kelas wajib diisi untuk Guru Kelas." }
+            }
+            if (cleanEmail != null) {
+                require(cleanEmail.length <= 120) { "Email maksimal 120 karakter." }
+            }
+
+            val docRef = db.collection("users").document(cleanUid)
+            val existingSnap = docRef.get().await()
+            if (existingSnap.exists()) {
+                val updatePayload = mutableMapOf<String, Any>(
+                    "role" to role.wireValue,
+                    "nama" to cleanNama,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (role == UserRole.GURU) {
+                    updatePayload["kelas"] = cleanKelas
+                } else {
+                    updatePayload["kelas"] = FieldValue.delete()
+                }
+                if (cleanEmail != null) {
+                    updatePayload["email"] = cleanEmail
+                }
+                docRef.update(updatePayload).await()
+            } else {
+                val createPayload = mutableMapOf<String, Any>(
+                    "uid" to cleanUid,
+                    "role" to role.wireValue,
+                    "nama" to cleanNama,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (role == UserRole.GURU) {
+                    createPayload["kelas"] = cleanKelas
+                }
+                if (cleanEmail != null) {
+                    createPayload["email"] = cleanEmail
+                }
+                docRef.set(createPayload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUser(targetUid: String): Result<Unit> {
+        val docPath = "users/$targetUid"
+        return try {
+            val currentUid = requireUserId()
+            require(isValidFirestoreId(targetUid)) { "UID tidak valid." }
+            require(targetUid != currentUid) { "Tidak dapat menghapus akun Admin yang sedang aktif." }
+            db.collection("users").document(targetUid).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addSiswa(
+        nis: String,
+        nama: String,
+        kelas: String,
+        idOrtu: String,
+        saldoAwal: Long,
+    ): Result<Unit> {
+        val cleanNis = nis.trim()
+        val cleanNama = nama.trim()
+        val cleanKelas = kelas.trim().uppercase()
+        val cleanOrtu = idOrtu.trim()
+        val docRef = db.collection("siswa").document()
+        return try {
+            requireUserId()
+            require(cleanNis.length in 1..30) { "NIS harus 1 hingga 30 karakter." }
+            require(cleanNama.length in 1..80) { "Nama siswa harus 1 hingga 80 karakter." }
+            require(cleanKelas.length in 1..20) { "Kelas harus 1 hingga 20 karakter." }
+            require(isValidFirestoreId(cleanOrtu)) {
+                "UID Orang Tua (id_ortu) tidak valid."
+            }
+            require(saldoAwal in 0L..1_000_000_000L) { "Saldo awal harus >= 0." }
+
+            val payload = mapOf(
+                "nis" to cleanNis,
+                "nama" to cleanNama,
+                "kelas" to cleanKelas,
+                "id_ortu" to cleanOrtu,
+                "saldo" to saldoAwal,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteSiswa(siswaId: String): Result<Unit> {
+        val docPath = "siswa/$siswaId"
+        return try {
+            requireUserId()
+            require(isValidFirestoreId(siswaId)) { "ID siswa tidak valid." }
+            db.collection("siswa").document(siswaId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- TRANSAKSI (SETOR / TARIK) ---
+    suspend fun catatTransaksi(
+        siswa: Siswa,
+        nominal: Long,
+        jenis: JenisTransaksi,
+        tanggalMillis: Long,
+        keterangan: String,
+        pencatatNama: String,
+    ): Result<Unit> {
+        val cleanKet = keterangan.trim().take(200)
+        val cleanPencatat = pencatatNama.trim().takeIf { it.isNotEmpty() }?.take(80) ?: "Guru Kelas"
+        val transaksiRef = db.collection("transaksi").document()
+        return try {
+            val uid = requireUserId()
+            require(isValidFirestoreId(siswa.id)) { "Data siswa tidak valid." }
+            require(nominal in 1L..100_000_000L) { "Nominal harus antara Rp 1 dan Rp 100.000.000." }
+
+            val siswaRef = db.collection("siswa").document(siswa.id)
+            val tanggalTimestamp = Timestamp(Date(tanggalMillis))
+
+            db.runTransaction { transaction ->
+                val freshSiswaSnap = transaction.get(siswaRef)
+                if (!freshSiswaSnap.exists()) {
+                    throw IllegalStateException("Data siswa tidak ditemukan.")
+                }
+                val currentSaldo = freshSiswaSnap.getLong("saldo") ?: 0L
+                val newSaldo = when (jenis) {
+                    JenisTransaksi.SETOR -> currentSaldo + nominal
+                    JenisTransaksi.TARIK -> {
+                        if (currentSaldo < nominal) {
+                            throw IllegalArgumentException(
+                                "Saldo siswa tidak mencukupi untuk penarikan ini."
+                            )
+                        }
+                        currentSaldo - nominal
+                    }
+                }
+
+                transaction.update(
+                    siswaRef,
+                    mapOf(
+                        "saldo" to newSaldo,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+
+                val transaksiPayload = mapOf(
+                    "id_siswa" to siswa.id,
+                    "nama_siswa" to siswa.nama,
+                    "kelas" to siswa.kelas,
+                    "id_ortu" to siswa.id_ortu,
+                    "tanggal" to tanggalTimestamp,
+                    "nominal" to nominal,
+                    "jenis" to jenis.wireValue,
+                    "keterangan" to cleanKet,
+                    "id_guru" to uid,
+                    "nama_guru" to cleanPencatat,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                )
+                transaction.set(transaksiRef, transaksiPayload)
+                null
+            }.await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, transaksiRef.path)
+            Result.failure(e)
+        }
+    }
+
+    private fun <T> observeQueryList(
+        path: String,
+        currentUid: String,
+        queryProvider: () -> com.google.firebase.firestore.Query,
+        mapper: (com.google.firebase.firestore.QuerySnapshot) -> List<T>,
+    ): Flow<List<T>> = flow {
+        require(currentUid.isNotBlank()) { "Pengguna belum masuk." }
+        queryProvider()
+            .snapshots()
+            .map(mapper)
+            .catch { error ->
+                val firestoreError = unwrapFirestoreException(error)
+                if (firestoreError == null && error is CancellationException) throw error
+                val exceptionToLog = firestoreError ?: (error as? Exception)
+                if (exceptionToLog != null && auth.currentUser?.uid == currentUid) {
+                    handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                }
+                throw error
+            }
+            .collect { emit(it) }
+    }
+
+    companion object {
+        private const val BOOTSTRAPPED_ADMIN_EMAIL = "cirumpak@gmail.com"
+
+        fun unwrapFirestoreException(error: Throwable): FirebaseFirestoreException? {
+            return generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+        }
+    }
+}

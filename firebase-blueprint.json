@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Pengguna aplikasi tabungan sekolah dengan peran admin, guru, atau orang tua.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID Firebase Auth pengguna."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "guru", "ortu"],
+          "description": "Peran pengguna: admin, guru, atau ortu."
+        },
+        "nama": {
+          "type": "string",
+          "description": "Nama lengkap pengguna."
+        },
+        "email": {
+          "type": "string",
+          "description": "Alamat email Google pengguna."
+        },
+        "kelas": {
+          "type": "string",
+          "description": "Kelas yang diampu apabila peran adalah guru (misal 1A, 2B)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan dokumen via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["uid", "role", "nama", "createdAt", "updatedAt"]
+    },
+    "Siswa": {
+      "title": "Siswa",
+      "description": "Data siswa Madrasah Ibtidaiyah beserta saldo tabungan dan tautan UID orang tua.",
+      "type": "object",
+      "properties": {
+        "nis": {
+          "type": "string",
+          "description": "Nomor Induk Siswa."
+        },
+        "nama": {
+          "type": "string",
+          "description": "Nama lengkap siswa."
+        },
+        "kelas": {
+          "type": "string",
+          "description": "Kelas siswa (misal 1A, 2A, 3B)."
+        },
+        "id_ortu": {
+          "type": "string",
+          "description": "UID akun orang tua di koleksi users."
+        },
+        "saldo": {
+          "type": "integer",
+          "description": "Saldo tabungan siswa dalam Rupiah (>= 0)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembuatan dokumen via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pembaruan terakhir via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["nis", "nama", "kelas", "id_ortu", "saldo", "createdAt", "updatedAt"]
+    },
+    "Transaksi": {
+      "title": "Transaksi",
+      "description": "Catatan transaksi setoran atau penarikan tabungan siswa.",
+      "type": "object",
+      "properties": {
+        "id_siswa": {
+          "type": "string",
+          "description": "ID dokumen siswa pada koleksi siswa."
+        },
+        "nama_siswa": {
+          "type": "string",
+          "description": "Nama siswa pada saat transaksi dicatat."
+        },
+        "kelas": {
+          "type": "string",
+          "description": "Kelas siswa (denormalisasi dari siswa untuk otorisasi guru)."
+        },
+        "id_ortu": {
+          "type": "string",
+          "description": "UID orang tua siswa (denormalisasi dari siswa untuk otorisasi orang tua)."
+        },
+        "tanggal": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Tanggal transaksi yang dipilih oleh guru atau admin."
+        },
+        "nominal": {
+          "type": "integer",
+          "description": "Nominal transaksi dalam Rupiah (> 0)."
+        },
+        "jenis": {
+          "type": "string",
+          "enum": ["setor", "tarik"],
+          "description": "Jenis transaksi: setor (pemasukan) atau tarik (pengeluaran)."
+        },
+        "keterangan": {
+          "type": "string",
+          "description": "Catatan atau keterangan transaksi."
+        },
+        "id_guru": {
+          "type": "string",
+          "description": "UID guru atau admin yang mencatat transaksi."
+        },
+        "nama_guru": {
+          "type": "string",
+          "description": "Nama pencatat transaksi."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Waktu pencatatan server via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "id_siswa",
+        "nama_siswa",
+        "kelas",
+        "id_ortu",
+        "tanggal",
+        "nominal",
+        "jenis",
+        "keterangan",
+        "id_guru",
+        "nama_guru",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Profil dan peran pengguna (admin, guru, ortu)."
+    },
+    "/siswa/{siswaId}": {
+      "schema": { "$ref": "#/entities/Siswa" },
+      "description": "Daftar siswa madrasah ibtidaiyah dan saldo tabungan."
+    },
+    "/transaksi/{transaksiId}": {
+      "schema": { "$ref": "#/entities/Transaksi" },
+      "description": "Riwayat transaksi setor dan tarik tabungan siswa."
+    }
+  }
+}

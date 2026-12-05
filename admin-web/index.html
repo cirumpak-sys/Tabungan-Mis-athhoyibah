@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin Portal — Tabungan MIS Atthoyyibah</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Auth Gate Screen -->
+  <main id="auth-view" class="auth-wrapper">
+    <section class="auth-card">
+      <div class="brand-pill">Madrasah Ibtidaiyah</div>
+      <h1>Portal Admin Tabungan MIS Atthoyyibah</h1>
+      <p class="muted">
+        Kelola data siswa, guru kelas, akun orang tua, serta pantau seluruh saldo dan transaksi tabungan sekolah secara real-time.
+      </p>
+      <div id="auth-error" class="alert alert-error hidden" role="alert"></div>
+      <button id="btn-google-signin" class="btn btn-primary btn-lg" type="button">
+        Masuk dengan Google (Admin)
+      </button>
+      <p class="helper-note">
+        Hanya akun dengan peran <strong>Admin</strong> di Firestore yang dapat mengakses portal ini.
+      </p>
+    </section>
+  </main>
+
+  <!-- Access Denied Screen -->
+  <main id="denied-view" class="auth-wrapper hidden">
+    <section class="auth-card">
+      <div class="brand-pill pill-danger">Akses Terbatas</div>
+      <h1>Khusus Admin Madrasah</h1>
+      <p id="denied-message" class="muted">
+        Akun Anda tidak memiliki izin Admin. Hubungi Admin utama untuk mengubah peran akun Anda.
+      </p>
+      <div class="uid-box">
+        <span>UID Anda:</span>
+        <code id="denied-uid">-</code>
+      </div>
+      <button id="btn-denied-signout" class="btn btn-outline btn-lg" type="button">
+        Keluar Akun
+      </button>
+    </section>
+  </main>
+
+  <!-- Main Admin Portal -->
+  <div id="app-view" class="app-shell hidden">
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-badge">MI</div>
+        <div>
+          <div class="brand-title">MIS Atthoyyibah</div>
+          <div class="brand-sub">Panel Admin Web</div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="Navigasi Admin">
+        <button class="nav-item active" data-tab="ringkasan" type="button">Ringkasan Sekolah</button>
+        <button class="nav-item" data-tab="siswa" type="button">Data Siswa</button>
+        <button class="nav-item" data-tab="guru" type="button">Data Guru Kelas</button>
+        <button class="nav-item" data-tab="ortu" type="button">Data Orang Tua</button>
+        <button class="nav-item" data-tab="transaksi" type="button">Riwayat Transaksi</button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="admin-profile">
+          <div id="admin-name" class="admin-name">Admin</div>
+          <div id="admin-email" class="admin-email">-</div>
+        </div>
+        <button id="btn-signout" class="btn btn-outline btn-sm" type="button">Keluar</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div>
+          <h2 id="page-title">Ringkasan Sekolah</h2>
+          <p id="page-subtitle" class="muted-sm">Pantau saldo tabungan seluruh siswa Madrasah Ibtidaiyah</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="btn-open-transaksi" class="btn btn-income" type="button">+ Catat Transaksi</button>
+          <button id="btn-open-siswa" class="btn btn-primary" type="button">+ Tambah Siswa</button>
+          <button id="btn-open-user" class="btn btn-outline" type="button">+ Tambah Guru / Akun</button>
+        </div>
+      </header>
+
+      <div id="toast" class="toast hidden" role="status"></div>
+
+      <!-- TAB: RINGKASAN -->
+      <section id="tab-ringkasan" class="tab-panel">
+        <div class="stats-grid">
+          <article class="stat-card stat-hero">
+            <div class="stat-label">Total Saldo Seluruh Sekolah</div>
+            <div id="stat-total-saldo" class="stat-value">Rp 0</div>
+            <div id="stat-total-meta" class="stat-meta">0 siswa terdaftar</div>
+          </article>
+          <article class="stat-card stat-income">
+            <div class="stat-label">Total Setoran (Pemasukan)</div>
+            <div id="stat-total-setor" class="stat-value">Rp 0</div>
+            <div id="stat-count-setor" class="stat-meta">0 transaksi</div>
+          </article>
+          <article class="stat-card stat-expense">
+            <div class="stat-label">Total Penarikan (Pengeluaran)</div>
+            <div id="stat-total-tarik" class="stat-value">Rp 0</div>
+            <div id="stat-count-tarik" class="stat-meta">0 transaksi</div>
+          </article>
+          <article class="stat-card">
+            <div class="stat-label">Guru &amp; Orang Tua</div>
+            <div id="stat-users-summary" class="stat-value">0 / 0</div>
+            <div class="stat-meta">Guru Kelas / Orang Tua</div>
+          </article>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h3>Transaksi Terbaru</h3>
+            <button class="btn btn-ghost btn-sm" data-jump="transaksi" type="button">Lihat Semua</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tanggal</th>
+                  <th>Siswa</th>
+                  <th>Kelas</th>
+                  <th>Jenis</th>
+                  <th>Nominal</th>
+                  <th>Keterangan</th>
+                  <th>Pencatat</th>
+                </tr>
+              </thead>
+              <tbody id="recent-transaksi-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: SISWA -->
+      <section id="tab-siswa" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <input id="search-siswa" class="input" type="search" placeholder="Cari nama atau NIS siswa..." />
+            <select id="filter-kelas-siswa" class="input select-sm">
+              <option value="">Semua Kelas</option>
+            </select>
+            <button id="btn-export-siswa" class="btn btn-outline btn-sm" type="button">Ekspor CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>NIS</th>
+                  <th>Nama Siswa</th>
+                  <th>Kelas</th>
+                  <th>Orang Tua (id_ortu)</th>
+                  <th>Saldo</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="siswa-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: GURU -->
+      <section id="tab-guru" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <input id="search-guru" class="input" type="search" placeholder="Cari nama, kelas, atau email guru..." />
+            <button id="btn-add-guru-quick" class="btn btn-primary btn-sm" type="button">+ Tambah Guru Kelas</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nama Guru</th>
+                  <th>Kelas Diampu</th>
+                  <th>Email</th>
+                  <th>UID</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="guru-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: ORANG TUA -->
+      <section id="tab-ortu" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <input id="search-ortu" class="input" type="search" placeholder="Cari nama, email, atau UID orang tua..." />
+            <button id="btn-add-ortu-quick" class="btn btn-primary btn-sm" type="button">+ Tambah Akun Orang Tua</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nama Orang Tua</th>
+                  <th>Email</th>
+                  <th>Anak Tertaut</th>
+                  <th>Total Saldo Anak</th>
+                  <th>UID</th>
+                  <th>Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="ortu-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: TRANSAKSI -->
+      <section id="tab-transaksi" class="tab-panel hidden">
+        <div class="card">
+          <div class="toolbar">
+            <input id="search-transaksi" class="input" type="search" placeholder="Cari nama siswa atau keterangan..." />
+            <select id="filter-jenis-transaksi" class="input select-sm">
+              <option value="">Semua Jenis</option>
+              <option value="setor">Setor (Pemasukan)</option>
+              <option value="tarik">Tarik (Pengeluaran)</option>
+            </select>
+            <button id="btn-export-transaksi" class="btn btn-outline btn-sm" type="button">Ekspor CSV</button>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Tanggal</th>
+                  <th>Siswa</th>
+                  <th>Kelas</th>
+                  <th>Jenis</th>
+                  <th>Nominal</th>
+                  <th>Keterangan</th>
+                  <th>Pencatat</th>
+                </tr>
+              </thead>
+              <tbody id="transaksi-table-body"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- MODAL: SISWA -->
+  <dialog id="modal-siswa" class="modal">
+    <form id="form-siswa" method="dialog" class="modal-card">
+      <h3 id="modal-siswa-title">Tambah Data Siswa</h3>
+      <input type="hidden" id="siswa-doc-id" />
+
+      <label class="field">
+        <span>NIS</span>
+        <input id="siswa-nis" class="input" type="text" required maxlength="30" placeholder="Contoh: 2026001" />
+      </label>
+      <label class="field">
+        <span>Nama Lengkap Siswa</span>
+        <input id="siswa-nama" class="input" type="text" required maxlength="80" placeholder="Contoh: Ahmad Zaid" />
+      </label>
+      <label class="field">
+        <span>Kelas</span>
+        <input id="siswa-kelas" class="input" type="text" required maxlength="20" placeholder="Contoh: 1A" />
+      </label>
+      <label class="field">
+        <span>Pilih Akun Orang Tua Terdaftar (opsional)</span>
+        <select id="siswa-ortu-picker" class="input">
+          <option value="">-- Pilih dari daftar orang tua --</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>UID Orang Tua (id_ortu)</span>
+        <input id="siswa-id-ortu" class="input" type="text" required maxlength="128" placeholder="Tempel UID akun orang tua" />
+      </label>
+      <label id="field-saldo-awal" class="field">
+        <span>Saldo Awal (Rp)</span>
+        <input id="siswa-saldo" class="input" type="number" min="0" max="1000000000" value="0" />
+      </label>
+
+      <div id="siswa-form-error" class="alert alert-error hidden"></div>
+      <div class="modal-actions">
+        <button id="btn-cancel-siswa" class="btn btn-outline" type="button">Batal</button>
+        <button class="btn btn-primary" type="submit">Simpan Data Siswa</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: USER / GURU / ORTU -->
+  <dialog id="modal-user" class="modal">
+    <form id="form-user" method="dialog" class="modal-card">
+      <h3 id="modal-user-title">Tambah / Atur Pengguna</h3>
+      <input type="hidden" id="user-edit-mode" value="create" />
+
+      <label class="field">
+        <span>UID Firebase Pengguna</span>
+        <input id="user-uid" class="input" type="text" required maxlength="128" placeholder="Masukkan UID dari Google Sign-In" />
+      </label>
+      <label class="field">
+        <span>Nama Lengkap</span>
+        <input id="user-nama" class="input" type="text" required maxlength="80" placeholder="Contoh: Ustadzah Aisyah" />
+      </label>
+      <label class="field">
+        <span>Peran (Role)</span>
+        <select id="user-role" class="input" required>
+          <option value="guru">Guru Kelas</option>
+          <option value="ortu">Orang Tua</option>
+          <option value="admin">Admin Madrasah</option>
+        </select>
+      </label>
+      <label id="field-user-kelas" class="field">
+        <span>Kelas yang Diampu (wajib untuk Guru)</span>
+        <input id="user-kelas" class="input" type="text" maxlength="20" placeholder="Contoh: 1A" />
+      </label>
+      <label class="field">
+        <span>Email (opsional)</span>
+        <input id="user-email" class="input" type="email" maxlength="120" placeholder="guru@madrasah.sch.id" />
+      </label>
+
+      <div id="user-form-error" class="alert alert-error hidden"></div>
+      <div class="modal-actions">
+        <button id="btn-cancel-user" class="btn btn-outline" type="button">Batal</button>
+        <button class="btn btn-primary" type="submit">Simpan Pengguna</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: TRANSAKSI -->
+  <dialog id="modal-transaksi" class="modal">
+    <form id="form-transaksi" method="dialog" class="modal-card">
+      <h3>Catat Transaksi Tabungan</h3>
+      <label class="field">
+        <span>Siswa</span>
+        <select id="trx-siswa" class="input" required></select>
+      </label>
+      <label class="field">
+        <span>Jenis Transaksi</span>
+        <select id="trx-jenis" class="input" required>
+          <option value="setor">Setor (Pemasukan — Hijau)</option>
+          <option value="tarik">Tarik (Pengeluaran — Merah)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Nominal (Rp)</span>
+        <input id="trx-nominal" class="input" type="number" min="1" max="100000000" required placeholder="Contoh: 20000" />
+      </label>
+      <label class="field">
+        <span>Tanggal Transaksi</span>
+        <input id="trx-tanggal" class="input" type="date" required />
+      </label>
+      <label class="field">
+        <span>Keterangan</span>
+        <input id="trx-keterangan" class="input" type="text" maxlength="200" placeholder="Contoh: Setoran rutin Jumat" />
+      </label>
+
+      <div id="trx-form-error" class="alert alert-error hidden"></div>
+      <div class="modal-actions">
+        <button id="btn-cancel-trx" class="btn btn-outline" type="button">Batal</button>
+        <button id="btn-submit-trx" class="btn btn-income" type="submit">Simpan Transaksi</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "name": "Tabungan MIS Atthoyyibah",
+  "description": "Aplikasi tabungan sekolah MIS Atthoyyibah untuk Admin, Guru Kelas, dan Orang Tua berbasis Cloud Firestore.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

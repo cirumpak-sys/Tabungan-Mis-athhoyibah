@@ -1,0 +1,25 @@
+<resources>
+    <string name="app_name">Tabungan MIS Atthoyyibah</string>
+    <string name="app_subtitle">MIS Atthoyyibah</string>
+    <string name="login_headline">Tabungan MIS Atthoyyibah</string>
+    <string name="login_description">Kelola tabungan siswa secara transparan, aman, dan mudah untuk Admin, Guru Kelas, serta Orang Tua.</string>
+    <string name="btn_sign_in_google">Masuk dengan Google</string>
+    <string name="btn_sign_out">Keluar</string>
+    <string name="btn_catat_setoran">Catat Setoran</string>
+    <string name="btn_catat_transaksi">Catat Transaksi</string>
+    <string name="btn_tambah_siswa">Tambah Siswa</string>
+    <string name="btn_tambah_guru">Tambah Guru</string>
+    <string name="btn_simpan">Simpan</string>
+    <string name="btn_batal">Batal</string>
+    <string name="btn_hapus">Hapus</string>
+    <string name="btn_salin_uid">Salin UID</string>
+    <string name="role_admin">Admin Madrasah</string>
+    <string name="role_guru">Guru Kelas</string>
+    <string name="role_ortu">Orang Tua</string>
+    <string name="label_total_saldo_sekolah">Total Saldo Seluruh Sekolah</string>
+    <string name="label_total_saldo_kelas">Total Saldo Kelas</string>
+    <string name="label_saldo_anak">Saldo Tabungan Anak</string>
+    <string name="label_pemasukan">Setor (Pemasukan)</string>
+    <string name="label_pengeluaran">Tarik (Pengeluaran)</string>
+    <string name="error_generic">Terjadi kesalahan. Silakan coba lagi.</string>
+</resources>
