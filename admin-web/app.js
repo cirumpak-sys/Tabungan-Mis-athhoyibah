@@ -301,21 +301,48 @@ function renderAll() {
 }
 
 function renderStats() {
-  const totalSaldo = state.siswa.reduce((acc, s) => acc + (Number(s.saldo) || 0), 0);
-  const setorList = state.transaksi.filter((t) => t.jenis === "setor");
-  const tarikList = state.transaksi.filter((t) => t.jenis === "tarik");
+  const kelasFilter = document.getElementById("filter-kelas-ringkasan").value;
+  const scopedSiswa = kelasFilter
+    ? state.siswa.filter((s) => (s.kelas || "").toUpperCase() === kelasFilter)
+    : state.siswa;
+  const scopedTransaksi = kelasFilter
+    ? state.transaksi.filter((t) => (t.kelas || "").toUpperCase() === kelasFilter)
+    : state.transaksi;
+
+  const totalSaldo = scopedSiswa.reduce((acc, s) => acc + (Number(s.saldo) || 0), 0);
+  const setorList = scopedTransaksi.filter((t) => t.jenis === "setor");
+  const tarikList = scopedTransaksi.filter((t) => t.jenis === "tarik");
   const totalSetor = setorList.reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
   const totalTarik = tarikList.reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
-  const guruCount = state.users.filter((u) => u.role === "guru").length;
-  const ortuCount = state.users.filter((u) => u.role === "ortu").length;
 
+  document.getElementById("stat-hero-label").textContent = kelasFilter
+    ? `Total Saldo Kelas ${kelasFilter}`
+    : "Total Saldo Seluruh Sekolah";
   document.getElementById("stat-total-saldo").textContent = formatRupiah(totalSaldo);
-  document.getElementById("stat-total-meta").textContent = `${state.siswa.length} siswa terdaftar`;
+  document.getElementById("stat-total-meta").textContent = kelasFilter
+    ? `${scopedSiswa.length} siswa di Kelas ${kelasFilter}`
+    : `${state.siswa.length} siswa terdaftar`;
   document.getElementById("stat-total-setor").textContent = formatRupiah(totalSetor);
   document.getElementById("stat-count-setor").textContent = `${setorList.length} transaksi setoran`;
   document.getElementById("stat-total-tarik").textContent = formatRupiah(totalTarik);
   document.getElementById("stat-count-tarik").textContent = `${tarikList.length} transaksi penarikan`;
-  document.getElementById("stat-users-summary").textContent = `${guruCount} / ${ortuCount}`;
+
+  if (kelasFilter) {
+    const classGurus = state.users.filter(
+      (u) => u.role === "guru" && (u.kelas || "").toUpperCase() === kelasFilter
+    );
+    document.getElementById("stat-users-label").textContent = `Wali / Guru Kelas ${kelasFilter}`;
+    document.getElementById("stat-users-summary").textContent = classGurus.length
+      ? classGurus.map((g) => g.nama).join(", ")
+      : "Belum diatur";
+    document.getElementById("stat-users-meta").textContent = `${classGurus.length} guru kelas aktif`;
+  } else {
+    const guruCount = state.users.filter((u) => u.role === "guru").length;
+    const ortuCount = state.users.filter((u) => u.role === "ortu").length;
+    document.getElementById("stat-users-label").textContent = "Guru & Orang Tua";
+    document.getElementById("stat-users-summary").textContent = `${guruCount} / ${ortuCount}`;
+    document.getElementById("stat-users-meta").textContent = "Guru Kelas / Orang Tua";
+  }
 }
 
 function buildTransaksiRow(t) {
@@ -344,32 +371,56 @@ function buildTransaksiRow(t) {
 }
 
 function renderRecentTransaksi() {
+  const kelasFilter = document.getElementById("filter-kelas-ringkasan").value;
+  document.getElementById("recent-transaksi-title").textContent = kelasFilter
+    ? `Transaksi Terbaru — Kelas ${kelasFilter}`
+    : "Transaksi Terbaru";
+
   const tbody = document.getElementById("recent-transaksi-body");
   tbody.replaceChildren();
-  const top = state.transaksi.slice(0, 8);
+  const scoped = kelasFilter
+    ? state.transaksi.filter((t) => (t.kelas || "").toUpperCase() === kelasFilter)
+    : state.transaksi;
+  const top = scoped.slice(0, 12);
   if (!top.length) {
-    tbody.appendChild(emptyRow(7, "Belum ada transaksi tercatat."));
+    tbody.appendChild(
+      emptyRow(
+        7,
+        kelasFilter
+          ? `Belum ada transaksi tercatat di Kelas ${kelasFilter}.`
+          : "Belum ada transaksi tercatat."
+      )
+    );
     return;
   }
   top.forEach((t) => tbody.appendChild(buildTransaksiRow(t)));
 }
 
 function populateClassFilter() {
-  const select = document.getElementById("filter-kelas-siswa");
-  const currentVal = select.value;
-  const classes = [...new Set(state.siswa.map((s) => s.kelas).filter(Boolean))].sort();
-  select.replaceChildren();
-  const allOpt = document.createElement("option");
-  allOpt.value = "";
-  allOpt.textContent = "Semua Kelas";
-  select.appendChild(allOpt);
-  classes.forEach((cls) => {
-    const opt = document.createElement("option");
-    opt.value = cls;
-    opt.textContent = `Kelas ${cls}`;
-    select.appendChild(opt);
+  const classes = [
+    ...new Set(
+      [...state.siswa.map((s) => s.kelas), ...state.transaksi.map((t) => t.kelas)]
+        .map((c) => (c || "").trim().toUpperCase())
+        .filter(Boolean)
+    ),
+  ].sort();
+
+  ["filter-kelas-siswa", "filter-kelas-ringkasan"].forEach((selectId) => {
+    const select = document.getElementById(selectId);
+    const currentVal = select.value;
+    select.replaceChildren();
+    const allOpt = document.createElement("option");
+    allOpt.value = "";
+    allOpt.textContent = "Semua Kelas";
+    select.appendChild(allOpt);
+    classes.forEach((cls) => {
+      const opt = document.createElement("option");
+      opt.value = cls;
+      opt.textContent = `Kelas ${cls}`;
+      select.appendChild(opt);
+    });
+    select.value = classes.includes(currentVal) ? currentVal : "";
   });
-  select.value = classes.includes(currentVal) ? currentVal : "";
 }
 
 function renderSiswaTable() {
@@ -601,6 +652,10 @@ function renderTransaksiTable() {
 }
 
 // Search & Filter Listeners
+document.getElementById("filter-kelas-ringkasan").addEventListener("change", () => {
+  renderStats();
+  renderRecentTransaksi();
+});
 document.getElementById("search-siswa").addEventListener("input", renderSiswaTable);
 document.getElementById("filter-kelas-siswa").addEventListener("change", renderSiswaTable);
 document.getElementById("search-guru").addEventListener("input", renderGuruTable);
@@ -1299,5 +1354,484 @@ document.getElementById("form-naik-kelas").addEventListener("submit", async (e) 
     naikKelasErrorEl.textContent = err?.message || "Gagal memproses naik kelas.";
     naikKelasErrorEl.classList.remove("hidden");
     updateNaikKelasCounter();
+  }
+});
+
+// PDF Report Helpers & Modal
+const modalPdfReport = document.getElementById("modal-pdf-report");
+const pdfScopeSelect = document.getElementById("pdf-scope");
+const pdfKelasWrap = document.getElementById("pdf-kelas-wrap");
+const pdfSiswaWrap = document.getElementById("pdf-siswa-wrap");
+const pdfKelasSelect = document.getElementById("pdf-kelas-select");
+const pdfSiswaSelect = document.getElementById("pdf-siswa-select");
+const pdfDateStartInput = document.getElementById("pdf-date-start");
+const pdfDateEndInput = document.getElementById("pdf-date-end");
+const pdfPreviewSummary = document.getElementById("pdf-preview-summary");
+const pdfFormError = document.getElementById("pdf-form-error");
+
+function formatInputDate(dateObj) {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, "0");
+  const d = String(dateObj.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function formatReadableInputDate(dateStr) {
+  if (!dateStr) return "-";
+  const d = new Date(`${dateStr}T00:00:00`);
+  if (Number.isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function setPdfDatePreset(preset) {
+  const now = new Date();
+  let start = new Date(now.getFullYear(), now.getMonth(), 1);
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  if (preset === "30d") {
+    start = new Date(end);
+    start.setDate(start.getDate() - 29);
+  } else if (preset === "year") {
+    start = new Date(now.getFullYear(), 0, 1);
+  } else if (preset === "all") {
+    start = new Date(2020, 0, 1);
+  }
+  pdfDateStartInput.value = formatInputDate(start);
+  pdfDateEndInput.value = formatInputDate(end);
+  updatePdfPreviewSummary();
+}
+
+function getTransaksiMillis(t) {
+  const ts = t.tanggal || t.createdAt;
+  if (!ts) return 0;
+  if (typeof ts.toMillis === "function") return ts.toMillis();
+  if (typeof ts.toDate === "function") return ts.toDate().getTime();
+  return 0;
+}
+
+function computePdfReportData() {
+  const scope = pdfScopeSelect.value;
+  const startStr = pdfDateStartInput.value;
+  const endStr = pdfDateEndInput.value;
+  const startMs = startStr ? new Date(`${startStr}T00:00:00`).getTime() : 0;
+  const endMs = endStr ? new Date(`${endStr}T23:59:59.999`).getTime() : Number.MAX_SAFE_INTEGER;
+
+  const periodTrx = state.transaksi.filter((t) => {
+    const ms = getTransaksiMillis(t);
+    return ms >= startMs && ms <= endMs;
+  });
+
+  if (scope === "siswa") {
+    const siswaId = pdfSiswaSelect.value;
+    const siswaObj = state.siswa.find((s) => s.id === siswaId) || null;
+    const trxList = siswaObj ? periodTrx.filter((t) => t.id_siswa === siswaObj.id) : [];
+    const totalSetor = trxList
+      .filter((t) => t.jenis === "setor")
+      .reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
+    const totalTarik = trxList
+      .filter((t) => t.jenis === "tarik")
+      .reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
+
+    return {
+      scope: "siswa",
+      siswaObj,
+      siswaList: siswaObj ? [siswaObj] : [],
+      trxList,
+      totalSaldo: siswaObj ? Number(siswaObj.saldo) || 0 : 0,
+      totalSetor,
+      totalTarik,
+      startStr,
+      endStr,
+    };
+  }
+
+  const selectedKelas = pdfKelasSelect.value;
+  const siswaList =
+    selectedKelas && selectedKelas !== "ALL"
+      ? state.siswa.filter((s) => (s.kelas || "").toUpperCase() === selectedKelas)
+      : [...state.siswa];
+  const trxList =
+    selectedKelas && selectedKelas !== "ALL"
+      ? periodTrx.filter((t) => (t.kelas || "").toUpperCase() === selectedKelas)
+      : periodTrx;
+
+  const totalSaldo = siswaList.reduce((acc, s) => acc + (Number(s.saldo) || 0), 0);
+  const totalSetor = trxList
+    .filter((t) => t.jenis === "setor")
+    .reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
+  const totalTarik = trxList
+    .filter((t) => t.jenis === "tarik")
+    .reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
+
+  return {
+    scope: "kelas",
+    selectedKelas,
+    siswaList,
+    trxList,
+    totalSaldo,
+    totalSetor,
+    totalTarik,
+    startStr,
+    endStr,
+  };
+}
+
+function updatePdfPreviewSummary() {
+  pdfFormError.classList.add("hidden");
+  const startStr = pdfDateStartInput.value;
+  const endStr = pdfDateEndInput.value;
+  if (startStr && endStr && startStr > endStr) {
+    pdfPreviewSummary.textContent = "Tanggal mulai tidak boleh melebihi tanggal akhir.";
+    return;
+  }
+
+  const report = computePdfReportData();
+  pdfPreviewSummary.replaceChildren();
+
+  const line1 = document.createElement("div");
+  const strong = document.createElement("strong");
+  strong.textContent =
+    report.scope === "siswa"
+      ? `Ringkasan Siswa: ${report.siswaObj ? report.siswaObj.nama : "-"}`
+      : report.selectedKelas === "ALL"
+        ? `Ringkasan Semua Kelas (${report.siswaList.length} siswa)`
+        : `Ringkasan Kelas ${report.selectedKelas} (${report.siswaList.length} siswa)`;
+  line1.appendChild(strong);
+
+  const line2 = document.createElement("div");
+  line2.className = "muted-sm";
+  line2.textContent =
+    `Periode ${formatReadableInputDate(report.startStr)} s/d ${formatReadableInputDate(report.endStr)} • ` +
+    `${report.trxList.length} transaksi • Setor: ${formatRupiah(report.totalSetor)} • ` +
+    `Tarik: ${formatRupiah(report.totalTarik)} • Saldo Saat Ini: ${formatRupiah(report.totalSaldo)}`;
+
+  pdfPreviewSummary.append(line1, line2);
+}
+
+function syncPdfScopeVisibility() {
+  const isSiswa = pdfScopeSelect.value === "siswa";
+  pdfKelasWrap.classList.toggle("hidden", isSiswa);
+  pdfSiswaWrap.classList.toggle("hidden", !isSiswa);
+  updatePdfPreviewSummary();
+}
+
+function openPdfReportModal() {
+  pdfFormError.classList.add("hidden");
+  const classes = [
+    ...new Set(
+      [...state.siswa.map((s) => s.kelas), ...state.transaksi.map((t) => t.kelas)]
+        .map((c) => (c || "").trim().toUpperCase())
+        .filter(Boolean)
+    ),
+  ].sort();
+
+  pdfKelasSelect.replaceChildren();
+  const allOpt = document.createElement("option");
+  allOpt.value = "ALL";
+  allOpt.textContent = `Semua Kelas (${state.siswa.length} siswa)`;
+  pdfKelasSelect.appendChild(allOpt);
+  classes.forEach((cls) => {
+    const count = state.siswa.filter((s) => (s.kelas || "").toUpperCase() === cls).length;
+    const opt = document.createElement("option");
+    opt.value = cls;
+    opt.textContent = `Kelas ${cls} (${count} siswa)`;
+    pdfKelasSelect.appendChild(opt);
+  });
+
+  const activeRingkasanKelas = document.getElementById("filter-kelas-ringkasan").value;
+  pdfKelasSelect.value =
+    activeRingkasanKelas && classes.includes(activeRingkasanKelas) ? activeRingkasanKelas : "ALL";
+
+  pdfSiswaSelect.replaceChildren();
+  if (!state.siswa.length) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "Belum ada data siswa";
+    pdfSiswaSelect.appendChild(opt);
+  } else {
+    state.siswa.forEach((s) => {
+      const opt = document.createElement("option");
+      opt.value = s.id;
+      opt.textContent = `${s.nama} — Kelas ${s.kelas} (NIS ${s.nis})`;
+      pdfSiswaSelect.appendChild(opt);
+    });
+  }
+
+  if (!pdfDateStartInput.value || !pdfDateEndInput.value) {
+    setPdfDatePreset("month");
+  }
+  syncPdfScopeVisibility();
+  modalPdfReport.showModal();
+}
+
+document.getElementById("btn-open-pdf-ringkasan").addEventListener("click", openPdfReportModal);
+document.getElementById("btn-open-pdf-transaksi").addEventListener("click", openPdfReportModal);
+document.getElementById("btn-cancel-pdf-report").addEventListener("click", () => modalPdfReport.close());
+
+pdfScopeSelect.addEventListener("change", syncPdfScopeVisibility);
+pdfKelasSelect.addEventListener("change", updatePdfPreviewSummary);
+pdfSiswaSelect.addEventListener("change", updatePdfPreviewSummary);
+pdfDateStartInput.addEventListener("change", updatePdfPreviewSummary);
+pdfDateEndInput.addEventListener("change", updatePdfPreviewSummary);
+
+document.getElementById("btn-pdf-preset-month").addEventListener("click", () => setPdfDatePreset("month"));
+document.getElementById("btn-pdf-preset-30d").addEventListener("click", () => setPdfDatePreset("30d"));
+document.getElementById("btn-pdf-preset-year").addEventListener("click", () => setPdfDatePreset("year"));
+document.getElementById("btn-pdf-preset-all").addEventListener("click", () => setPdfDatePreset("all"));
+
+function generatePrintableFallback(report) {
+  const win = window.open("", "_blank", "width=900,height=700");
+  if (!win) {
+    throw new Error("Pop-up diblokir browser. Izinkan pop-up untuk mencetak PDF.");
+  }
+  const docHtml = win.document;
+  docHtml.open();
+  docHtml.write("<!DOCTYPE html><html lang='id'><head><meta charset='UTF-8'/><title>Laporan Tabungan</title><style>body{font-family:sans-serif;padding:24px;color:#12211a}h1,h2,h3{margin:0 0 8px}p{margin:4px 0}table{width:100%;border-collapse:collapse;margin:14px 0;font-size:13px}th,td{border:1px solid #cbd5e1;padding:6px 8px;text-align:left}th{background:#eef4ef}</style></head><body></body></html>");
+  docHtml.close();
+
+  const body = docHtml.body;
+  const h1 = docHtml.createElement("h2");
+  h1.textContent = "TABUNGAN MIS ATTHOYYIBAH";
+  const h2 = docHtml.createElement("h3");
+  h2.textContent = report.scope === "siswa"
+    ? `Laporan Tabungan Siswa: ${report.siswaObj.nama}`
+    : report.selectedKelas === "ALL"
+      ? "Laporan Tabungan Seluruh Kelas"
+      : `Laporan Tabungan Kelas ${report.selectedKelas}`;
+  const meta = docHtml.createElement("p");
+  meta.textContent = `Periode: ${formatReadableInputDate(report.startStr)} s/d ${formatReadableInputDate(report.endStr)} | Saldo: ${formatRupiah(report.totalSaldo)} | Setor: ${formatRupiah(report.totalSetor)} | Tarik: ${formatRupiah(report.totalTarik)}`;
+  body.append(h1, h2, meta);
+
+  const table = docHtml.createElement("table");
+  const thead = docHtml.createElement("thead");
+  const headTr = docHtml.createElement("tr");
+  ["No", "Tanggal", "Siswa", "Kelas", "Jenis", "Nominal", "Keterangan", "Pencatat"].forEach((col) => {
+    const th = docHtml.createElement("th");
+    th.textContent = col;
+    headTr.appendChild(th);
+  });
+  thead.appendChild(headTr);
+  const tbody = docHtml.createElement("tbody");
+  report.trxList.forEach((t, idx) => {
+    const tr = docHtml.createElement("tr");
+    [
+      String(idx + 1),
+      formatDate(t.tanggal || t.createdAt),
+      t.nama_siswa || "-",
+      t.kelas || "-",
+      t.jenis === "setor" ? "Setor" : "Tarik",
+      formatRupiah(t.nominal),
+      t.keterangan || "-",
+      t.nama_guru || "-",
+    ].forEach((val) => {
+      const td = docHtml.createElement("td");
+      td.textContent = val;
+      tr.appendChild(td);
+    });
+    tbody.appendChild(tr);
+  });
+  table.append(thead, tbody);
+  body.appendChild(table);
+  win.focus();
+  win.print();
+}
+
+function generatePdfDocument(report) {
+  const jsPDFClass = window.jspdf?.jsPDF;
+  if (!jsPDFClass) {
+    generatePrintableFallback(report);
+    return;
+  }
+
+  const pdf = new jsPDFClass({ orientation: "portrait", unit: "mm", format: "a4" });
+  if (typeof pdf.autoTable !== "function") {
+    generatePrintableFallback(report);
+    return;
+  }
+  const pageWidth = pdf.internal.pageSize.getWidth();
+  const printedDate = new Date().toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "long",
+    year: "numeric",
+  });
+
+  // Header
+  pdf.setFillColor(11, 110, 79);
+  pdf.rect(14, 12, pageWidth - 28, 22, "F");
+  pdf.setTextColor(255, 255, 255);
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(14);
+  pdf.text("TABUNGAN MIS ATTHOYYIBAH", 18, 21);
+  pdf.setFont("helvetica", "normal");
+  pdf.setFontSize(10);
+  pdf.text(
+    report.scope === "siswa"
+      ? "Laporan Rekapitulasi Tabungan Per Siswa"
+      : "Laporan Rekapitulasi Tabungan Per Kelas",
+    18,
+    28
+  );
+
+  // Metadata & Summary
+  pdf.setTextColor(18, 33, 26);
+  pdf.setFontSize(10);
+  let y = 42;
+  const periodeLabel = `${formatReadableInputDate(report.startStr)} s/d ${formatReadableInputDate(report.endStr)}`;
+
+  if (report.scope === "siswa") {
+    const s = report.siswaObj;
+    pdf.setFont("helvetica", "bold");
+    pdf.text(`Nama Siswa : ${s.nama}`, 14, y);
+    pdf.setFont("helvetica", "normal");
+    pdf.text(`NIS / Kelas  : ${s.nis} / Kelas ${s.kelas}`, 14, y + 6);
+    pdf.text(`Periode       : ${periodeLabel}`, 14, y + 12);
+    pdf.text(`Dicetak       : ${printedDate} (${state.currentUser?.nama || "Admin"})`, 14, y + 18);
+    y += 26;
+  } else {
+    const kelasLabel = report.selectedKelas === "ALL" ? "Semua Kelas" : `Kelas ${report.selectedKelas}`;
+    pdf.setFont("helvetica", "bold");
+    pdf.text(`Cakupan     : ${kelasLabel} (${report.siswaList.length} siswa)`, 14, y);
+    pdf.setFont("helvetica", "normal");
+    pdf.text(`Periode      : ${periodeLabel}`, 14, y + 6);
+    pdf.text(`Dicetak      : ${printedDate} (${state.currentUser?.nama || "Admin"})`, 14, y + 12);
+    y += 20;
+  }
+
+  // Summary Box
+  pdf.setDrawColor(213, 226, 217);
+  pdf.setFillColor(238, 244, 239);
+  pdf.roundedRect(14, y, pageWidth - 28, 18, 2, 2, "FD");
+  pdf.setFont("helvetica", "bold");
+  pdf.setFontSize(9.5);
+  pdf.text(`Saldo Saat Ini: ${formatRupiah(report.totalSaldo)}`, 18, y + 7);
+  pdf.setTextColor(21, 128, 61);
+  pdf.text(`Setoran (Periode): ${formatRupiah(report.totalSetor)}`, 18, y + 14);
+  pdf.setTextColor(220, 38, 38);
+  pdf.text(`Penarikan (Periode): ${formatRupiah(report.totalTarik)}`, pageWidth / 2 + 4, y + 14);
+  pdf.setTextColor(18, 33, 26);
+  pdf.text(`Jumlah Transaksi: ${report.trxList.length}`, pageWidth / 2 + 4, y + 7);
+  y += 25;
+
+  const hasAutoTable = typeof pdf.autoTable === "function";
+
+  if (report.scope === "kelas" && hasAutoTable) {
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(10.5);
+    pdf.text("1. Rekapitulasi Saldo Siswa", 14, y);
+
+    const siswaRows = report.siswaList.map((s, idx) => {
+      const sTrx = report.trxList.filter((t) => t.id_siswa === s.id);
+      const sSetor = sTrx.filter((t) => t.jenis === "setor").reduce((a, t) => a + (Number(t.nominal) || 0), 0);
+      const sTarik = sTrx.filter((t) => t.jenis === "tarik").reduce((a, t) => a + (Number(t.nominal) || 0), 0);
+      return [
+        String(idx + 1),
+        s.nis || "-",
+        s.nama || "-",
+        s.kelas || "-",
+        formatRupiah(sSetor),
+        formatRupiah(sTarik),
+        formatRupiah(s.saldo),
+      ];
+    });
+
+    pdf.autoTable({
+      startY: y + 3,
+      head: [["No", "NIS", "Nama Siswa", "Kelas", "Setor (Periode)", "Tarik (Periode)", "Saldo Akhir"]],
+      body: siswaRows.length ? siswaRows : [["-", "-", "Tidak ada siswa", "-", "-", "-", "-"]],
+      styles: { fontSize: 8.5, cellPadding: 2.5 },
+      headStyles: { fillColor: [11, 110, 79], textColor: 255 },
+      margin: { left: 14, right: 14 },
+    });
+
+    y = (pdf.lastAutoTable?.finalY || y + 20) + 9;
+  }
+
+  if (hasAutoTable) {
+    if (y > 250) {
+      pdf.addPage();
+      y = 18;
+    }
+    pdf.setFont("helvetica", "bold");
+    pdf.setFontSize(10.5);
+    pdf.text(
+      report.scope === "kelas" ? "2. Rincian Transaksi Periode" : "Rincian Transaksi Periode",
+      14,
+      y
+    );
+
+    const trxRows = report.trxList.map((t, idx) => [
+      String(idx + 1),
+      formatDate(t.tanggal || t.createdAt),
+      ...(report.scope === "kelas" ? [t.nama_siswa || "-", t.kelas || "-"] : []),
+      t.jenis === "setor" ? "Setor" : "Tarik",
+      formatRupiah(t.nominal),
+      t.keterangan || "-",
+      t.nama_guru || "-",
+    ]);
+
+    const headRow =
+      report.scope === "kelas"
+        ? [["No", "Tanggal", "Siswa", "Kelas", "Jenis", "Nominal", "Keterangan", "Pencatat"]]
+        : [["No", "Tanggal", "Jenis", "Nominal", "Keterangan", "Pencatat"]];
+
+    pdf.autoTable({
+      startY: y + 3,
+      head: headRow,
+      body: trxRows.length
+        ? trxRows
+        : [[
+            "-",
+            "-",
+            ...(report.scope === "kelas" ? ["Belum ada transaksi di periode ini", "-"] : []),
+            "-",
+            "-",
+            report.scope === "siswa" ? "Belum ada transaksi di periode ini" : "-",
+            "-",
+          ]],
+      styles: { fontSize: 8.5, cellPadding: 2.5 },
+      headStyles: { fillColor: [11, 110, 79], textColor: 255 },
+      margin: { left: 14, right: 14 },
+    });
+  }
+
+  const slug =
+    report.scope === "siswa"
+      ? `laporan-siswa-${(report.siswaObj.nama || "siswa").toLowerCase().replace(/[^a-z0-9]+/g, "-")}`
+      : report.selectedKelas === "ALL"
+        ? "laporan-semua-kelas"
+        : `laporan-kelas-${report.selectedKelas.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  pdf.save(`${slug}-${report.startStr}_${report.endStr}.pdf`);
+}
+
+document.getElementById("form-pdf-report").addEventListener("submit", (e) => {
+  e.preventDefault();
+  pdfFormError.classList.add("hidden");
+
+  const startStr = pdfDateStartInput.value;
+  const endStr = pdfDateEndInput.value;
+  if (!startStr || !endStr || startStr > endStr) {
+    pdfFormError.textContent = "Rentang tanggal tidak valid. Pastikan Dari Tanggal <= Sampai Tanggal.";
+    pdfFormError.classList.remove("hidden");
+    return;
+  }
+
+  const report = computePdfReportData();
+  if (report.scope === "siswa" && !report.siswaObj) {
+    pdfFormError.textContent = "Pilih siswa terlebih dahulu.";
+    pdfFormError.classList.remove("hidden");
+    return;
+  }
+
+  try {
+    generatePdfDocument(report);
+    showToast("Laporan PDF berhasil dibuat.");
+    modalPdfReport.close();
+  } catch (err) {
+    pdfFormError.textContent = err?.message || "Gagal membuat laporan PDF.";
+    pdfFormError.classList.remove("hidden");
   }
 });

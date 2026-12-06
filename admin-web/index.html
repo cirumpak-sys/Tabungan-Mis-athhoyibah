@@ -91,9 +91,21 @@
 
       <!-- TAB: RINGKASAN -->
       <section id="tab-ringkasan" class="tab-panel">
+        <div class="card ringkasan-filter-card">
+          <div class="toolbar" style="margin-bottom: 0; align-items: center;">
+            <label class="filter-inline">
+              <span>Filter Kelas:</span>
+              <select id="filter-kelas-ringkasan" class="input select-sm">
+                <option value="">Semua Kelas</option>
+              </select>
+            </label>
+            <button id="btn-open-pdf-ringkasan" class="btn btn-primary btn-sm" type="button">Laporan PDF</button>
+          </div>
+        </div>
+
         <div class="stats-grid">
           <article class="stat-card stat-hero">
-            <div class="stat-label">Total Saldo Seluruh Sekolah</div>
+            <div id="stat-hero-label" class="stat-label">Total Saldo Seluruh Sekolah</div>
             <div id="stat-total-saldo" class="stat-value">Rp 0</div>
             <div id="stat-total-meta" class="stat-meta">0 siswa terdaftar</div>
           </article>
@@ -108,15 +120,15 @@
             <div id="stat-count-tarik" class="stat-meta">0 transaksi</div>
           </article>
           <article class="stat-card">
-            <div class="stat-label">Guru &amp; Orang Tua</div>
+            <div id="stat-users-label" class="stat-label">Guru &amp; Orang Tua</div>
             <div id="stat-users-summary" class="stat-value">0 / 0</div>
-            <div class="stat-meta">Guru Kelas / Orang Tua</div>
+            <div id="stat-users-meta" class="stat-meta">Guru Kelas / Orang Tua</div>
           </article>
         </div>
 
         <div class="card">
           <div class="card-header">
-            <h3>Transaksi Terbaru</h3>
+            <h3 id="recent-transaksi-title">Transaksi Terbaru</h3>
             <button class="btn btn-ghost btn-sm" data-jump="transaksi" type="button">Lihat Semua</button>
           </div>
           <div class="table-wrap">
@@ -227,6 +239,7 @@
               <option value="setor">Setor (Pemasukan)</option>
               <option value="tarik">Tarik (Pengeluaran)</option>
             </select>
+            <button id="btn-open-pdf-transaksi" class="btn btn-primary btn-sm" type="button">Laporan PDF</button>
             <button id="btn-export-transaksi" class="btn btn-outline btn-sm" type="button">Ekspor CSV</button>
           </div>
           <div class="table-wrap">
@@ -455,6 +468,64 @@
     </form>
   </dialog>
 
+  <!-- MODAL: LAPORAN PDF -->
+  <dialog id="modal-pdf-report" class="modal modal-lg">
+    <form id="form-pdf-report" method="dialog" class="modal-card">
+      <h3>Cetak / Unduh Laporan PDF</h3>
+      <p class="muted-sm" style="margin-top: -6px;">
+        Buat laporan tabungan resmi per kelas atau per siswa dalam rentang tanggal tertentu.
+      </p>
+
+      <div class="toolbar" style="margin-bottom: 0;">
+        <label class="field" style="flex: 1;">
+          <span>Jenis Laporan</span>
+          <select id="pdf-scope" class="input">
+            <option value="kelas">Laporan Per Kelas</option>
+            <option value="siswa">Laporan Per Siswa</option>
+          </select>
+        </label>
+
+        <label id="pdf-kelas-wrap" class="field" style="flex: 1;">
+          <span>Pilih Kelas</span>
+          <select id="pdf-kelas-select" class="input"></select>
+        </label>
+
+        <label id="pdf-siswa-wrap" class="field hidden" style="flex: 1;">
+          <span>Pilih Siswa</span>
+          <select id="pdf-siswa-select" class="input"></select>
+        </label>
+      </div>
+
+      <div class="toolbar" style="margin-bottom: 0;">
+        <label class="field" style="flex: 1;">
+          <span>Dari Tanggal</span>
+          <input id="pdf-date-start" class="input" type="date" required />
+        </label>
+        <label class="field" style="flex: 1;">
+          <span>Sampai Tanggal</span>
+          <input id="pdf-date-end" class="input" type="date" required />
+        </label>
+      </div>
+
+      <div class="row-actions">
+        <button id="btn-pdf-preset-month" class="btn btn-ghost btn-sm" type="button">Bulan Ini</button>
+        <button id="btn-pdf-preset-30d" class="btn btn-ghost btn-sm" type="button">30 Hari Terakhir</button>
+        <button id="btn-pdf-preset-year" class="btn btn-ghost btn-sm" type="button">Tahun Ini</button>
+        <button id="btn-pdf-preset-all" class="btn btn-outline btn-sm" type="button">Semua Periode</button>
+      </div>
+
+      <div id="pdf-preview-summary" class="info-box"></div>
+      <div id="pdf-form-error" class="alert alert-error hidden"></div>
+
+      <div class="modal-actions">
+        <button id="btn-cancel-pdf-report" class="btn btn-outline" type="button">Batal</button>
+        <button id="btn-submit-pdf-report" class="btn btn-primary" type="submit">Unduh PDF</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.4/dist/jspdf.plugin.autotable.min.js"></script>
   <script type="module" src="./app.js"></script>
 </body>
 </html>

@@ -589,6 +589,26 @@ dialog.modal.modal-lg {
   color: #92400e;
 }
 
+.ringkasan-filter-card {
+  padding: 14px 20px;
+  margin-bottom: 16px;
+}
+
+.filter-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.filter-inline span {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
 @media (max-width: 860px) {
   .app-shell {
     grid-template-columns: 1fr;

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -113,6 +114,7 @@ fun AdminDashboardScreen(
     onSignOut: () -> Unit,
 ) {
     var selectedTab by remember { mutableStateOf(AdminTab.RINGKASAN) }
+    var selectedRingkasanKelas by remember { mutableStateOf("") }
     var showTransaksiSheet by remember { mutableStateOf(false) }
     var preselectedSiswa by remember { mutableStateOf<Siswa?>(null) }
     var showAddSiswaDialog by remember { mutableStateOf(false) }
@@ -137,6 +139,23 @@ fun AdminDashboardScreen(
     val siswaList = (siswaState as? UiState.Success)?.data.orEmpty()
     val transaksiList = (transaksiState as? UiState.Success)?.data.orEmpty()
     val usersList = (allUsersState as? UiState.Success)?.data.orEmpty()
+
+    val ringkasanKelasOptions = remember(siswaList, transaksiList) {
+        (siswaList.map { it.kelas } + transaksiList.map { it.kelas })
+            .map { it.trim().uppercase() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .sorted()
+    }
+    val activeRingkasanKelas = selectedRingkasanKelas.takeIf { it in ringkasanKelasOptions }.orEmpty()
+    val ringkasanSiswaList = remember(siswaList, activeRingkasanKelas) {
+        if (activeRingkasanKelas.isEmpty()) siswaList
+        else siswaList.filter { it.kelas.equals(activeRingkasanKelas, ignoreCase = true) }
+    }
+    val ringkasanTransaksiList = remember(transaksiList, activeRingkasanKelas) {
+        if (activeRingkasanKelas.isEmpty()) transaksiList
+        else transaksiList.filter { it.kelas.equals(activeRingkasanKelas, ignoreCase = true) }
+    }
 
     if (showTransaksiSheet) {
         CatatTransaksiSheet(
@@ -336,20 +355,58 @@ fun AdminDashboardScreen(
 
                         when (selectedTab) {
                             AdminTab.RINGKASAN -> {
-                                val totalSaldoSekolah = siswaList.sumOf { it.saldo }
-                                val totalSetor = transaksiList
+                                val totalSaldo = ringkasanSiswaList.sumOf { it.saldo }
+                                val totalSetor = ringkasanTransaksiList
                                     .filter { it.jenisEnum == JenisTransaksi.SETOR }
                                     .sumOf { it.nominal }
-                                val totalTarik = transaksiList
+                                val totalTarik = ringkasanTransaksiList
                                     .filter { it.jenisEnum == JenisTransaksi.TARIK }
                                     .sumOf { it.nominal }
                                 val jumlahGuru = usersList.count { it.userRole == UserRole.GURU }
 
+                                if (ringkasanKelasOptions.isNotEmpty()) {
+                                    item {
+                                        LazyRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            item {
+                                                FilterChip(
+                                                    selected = activeRingkasanKelas.isEmpty(),
+                                                    onClick = { selectedRingkasanKelas = "" },
+                                                    label = { Text("Semua Kelas") },
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("ringkasan_filter_semua")
+                                                )
+                                            }
+                                            items(ringkasanKelasOptions) { kelas ->
+                                                FilterChip(
+                                                    selected = activeRingkasanKelas == kelas,
+                                                    onClick = { selectedRingkasanKelas = kelas },
+                                                    label = { Text("Kelas $kelas") },
+                                                    modifier = Modifier
+                                                        .minimumInteractiveComponentSize()
+                                                        .testTag("ringkasan_filter_kelas_$kelas")
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 item {
                                     HeroBalanceCard(
-                                        title = "Total Saldo Seluruh Sekolah",
-                                        balanceRupiah = totalSaldoSekolah,
-                                        subtitle = "${siswaList.size} siswa • $jumlahGuru guru aktif",
+                                        title = if (activeRingkasanKelas.isEmpty()) {
+                                            "Total Saldo Seluruh Sekolah"
+                                        } else {
+                                            "Total Saldo Kelas $activeRingkasanKelas"
+                                        },
+                                        balanceRupiah = totalSaldo,
+                                        subtitle = if (activeRingkasanKelas.isEmpty()) {
+                                            "${siswaList.size} siswa • $jumlahGuru guru aktif"
+                                        } else {
+                                            "${ringkasanSiswaList.size} siswa di Kelas $activeRingkasanKelas"
+                                        },
                                         totalSetor = totalSetor,
                                         totalTarik = totalTarik
                                     )
@@ -358,7 +415,7 @@ fun AdminDashboardScreen(
                                 item {
                                     Button(
                                         onClick = {
-                                            preselectedSiswa = siswaList.firstOrNull()
+                                            preselectedSiswa = ringkasanSiswaList.firstOrNull() ?: siswaList.firstOrNull()
                                             showTransaksiSheet = true
                                         },
                                         enabled = siswaList.isNotEmpty(),
@@ -387,7 +444,11 @@ fun AdminDashboardScreen(
 
                                 item {
                                     Text(
-                                        text = "Riwayat Transaksi Sekolah",
+                                        text = if (activeRingkasanKelas.isEmpty()) {
+                                            "Riwayat Transaksi Sekolah"
+                                        } else {
+                                            "Riwayat Transaksi Kelas $activeRingkasanKelas"
+                                        },
                                         style = MaterialTheme.typography.titleLarge,
                                         color = MaterialTheme.colorScheme.onBackground
                                     )
@@ -412,15 +473,19 @@ fun AdminDashboardScreen(
                                         )
                                     }
                                     is UiState.Success -> {
-                                        if (transaksiList.isEmpty()) {
+                                        if (ringkasanTransaksiList.isEmpty()) {
                                             item {
                                                 EmptyStateCard(
                                                     title = "Belum Ada Transaksi",
-                                                    message = "Catat setoran pertama siswa atau tambahkan guru kelas untuk mulai mengelola tabungan."
+                                                    message = if (activeRingkasanKelas.isEmpty()) {
+                                                        "Catat setoran pertama siswa atau tambahkan guru kelas untuk mulai mengelola tabungan."
+                                                    } else {
+                                                        "Belum ada transaksi yang tercatat untuk Kelas $activeRingkasanKelas."
+                                                    }
                                                 )
                                             }
                                         } else {
-                                            items(transaksiList, key = { it.id }) { trx ->
+                                            items(ringkasanTransaksiList, key = { it.id }) { trx ->
                                                 TransaksiItemCard(transaksi = trx)
                                             }
                                         }
