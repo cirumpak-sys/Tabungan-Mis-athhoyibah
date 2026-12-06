@@ -338,6 +338,14 @@ test("Guru can only read/write students and setor transactions for their own cla
     })
   );
 
+  // Allowed: Guru can update parent WhatsApp number for own class without changing saldo
+  await assertSucceeds(
+    guruDb.collection("siswa").doc("siswa_1a").update({
+      no_hp_ortu: "6281234567890",
+      updatedAt: now,
+    })
+  );
+
   // Denied: Guru cannot decrease student saldo or delete transactions
   await assertFails(
     guruDb.collection("siswa").doc("siswa_1a").update({

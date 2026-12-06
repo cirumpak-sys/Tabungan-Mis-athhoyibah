@@ -6,6 +6,7 @@ import com.example.data.model.AppUser
 import com.example.data.model.JenisTransaksi
 import com.example.data.model.Siswa
 import com.example.data.model.Transaksi
+import com.example.data.model.TransaksiReceipt
 import com.example.data.model.UserRole
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -308,11 +309,13 @@ class TabunganRepository(
         kelas: String,
         idOrtu: String,
         saldoAwal: Long,
+        noHpOrtu: String = "",
     ): Result<Unit> {
         val cleanNis = nis.trim()
         val cleanNama = nama.trim()
         val cleanKelas = kelas.trim().uppercase()
         val cleanOrtu = idOrtu.trim().ifBlank { UNLINKED_ORTU_ID }
+        val cleanNoHp = noHpOrtu.trim().take(25)
         val docRef = db.collection("siswa").document()
         return try {
             requireUserId()
@@ -334,7 +337,7 @@ class TabunganRepository(
                 throw IllegalArgumentException("NIS \"$cleanNis\" sudah terdaftar untuk $existingName.")
             }
 
-            val payload = mapOf(
+            val payload = mutableMapOf<String, Any>(
                 "nis" to cleanNis,
                 "nama" to cleanNama,
                 "kelas" to cleanKelas,
@@ -343,6 +346,9 @@ class TabunganRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
+            if (cleanNoHp.isNotEmpty()) {
+                payload["no_hp_ortu"] = cleanNoHp
+            }
             docRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -374,11 +380,13 @@ class TabunganRepository(
         nama: String,
         kelas: String,
         idOrtu: String,
+        noHpOrtu: String = "",
     ): Result<Int> {
         val cleanNis = nis.trim()
         val cleanNama = nama.trim()
         val cleanKelas = kelas.trim().uppercase()
         val cleanOrtu = idOrtu.trim().ifBlank { UNLINKED_ORTU_ID }
+        val cleanNoHp = noHpOrtu.trim().take(25)
         val docPath = "siswa/$siswaId"
         return try {
             requireUserId()
@@ -404,6 +412,7 @@ class TabunganRepository(
                     "nama" to cleanNama,
                     "kelas" to cleanKelas,
                     "id_ortu" to cleanOrtu,
+                    "no_hp_ortu" to cleanNoHp,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
@@ -439,6 +448,27 @@ class TabunganRepository(
         }
     }
 
+    suspend fun updateSiswaNoHpOrtu(siswaId: String, noHpOrtu: String): Result<Unit> {
+        val cleanNoHp = noHpOrtu.trim().take(25)
+        val docPath = "siswa/$siswaId"
+        return try {
+            requireUserId()
+            require(isValidFirestoreId(siswaId)) { "ID siswa tidak valid." }
+            db.collection("siswa").document(siswaId).update(
+                mapOf(
+                    "no_hp_ortu" to cleanNoHp,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun importSiswaBatch(rows: List<SiswaImportRow>): Result<Int> {
         return try {
             requireUserId()
@@ -458,6 +488,7 @@ class TabunganRepository(
                 val cleanNama = row.nama.trim()
                 val cleanKelas = row.kelas.trim().uppercase()
                 val cleanOrtu = row.idOrtu.trim().ifBlank { UNLINKED_ORTU_ID }
+                val cleanNoHp = row.noHpOrtu.trim().take(25)
                 require(cleanNis.length in 1..30) { "NIS tidak valid: ${row.nis}" }
                 require(!existingNis.contains(cleanNis)) {
                     "NIS \"$cleanNis\" (${row.nama}) sudah terdaftar di sistem."
@@ -469,25 +500,26 @@ class TabunganRepository(
                 require(cleanKelas.length in 1..20) { "Kelas tidak valid: ${row.kelas}" }
                 require(isValidFirestoreId(cleanOrtu)) { "UID Orang Tua tidak valid: $cleanOrtu" }
                 require(row.saldo in 0L..1_000_000_000L) { "Saldo tidak valid untuk ${row.nama}" }
-                SiswaImportRow(cleanNis, cleanNama, cleanKelas, cleanOrtu, row.saldo)
+                SiswaImportRow(cleanNis, cleanNama, cleanKelas, cleanOrtu, row.saldo, cleanNoHp)
             }
 
             validated.chunked(MAX_BATCH_SIZE).forEach { chunk ->
                 val batch = db.batch()
                 chunk.forEach { item ->
                     val ref = db.collection("siswa").document()
-                    batch.set(
-                        ref,
-                        mapOf(
-                            "nis" to item.nis,
-                            "nama" to item.nama,
-                            "kelas" to item.kelas,
-                            "id_ortu" to item.idOrtu,
-                            "saldo" to item.saldo,
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp(),
-                        )
+                    val payload = mutableMapOf<String, Any>(
+                        "nis" to item.nis,
+                        "nama" to item.nama,
+                        "kelas" to item.kelas,
+                        "id_ortu" to item.idOrtu,
+                        "saldo" to item.saldo,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp(),
                     )
+                    if (item.noHpOrtu.isNotEmpty()) {
+                        payload["no_hp_ortu"] = item.noHpOrtu
+                    }
+                    batch.set(ref, payload)
                 }
                 batch.commit().await()
             }
@@ -541,7 +573,7 @@ class TabunganRepository(
         tanggalMillis: Long,
         keterangan: String,
         pencatatNama: String,
-    ): Result<Unit> {
+    ): Result<TransaksiReceipt> {
         val cleanKet = keterangan.trim().take(200)
         val cleanPencatat = pencatatNama.trim().takeIf { it.isNotEmpty() }?.take(80) ?: "Guru Kelas"
         val transaksiRef = db.collection("transaksi").document()
@@ -553,7 +585,7 @@ class TabunganRepository(
             val siswaRef = db.collection("siswa").document(siswa.id)
             val tanggalTimestamp = Timestamp(Date(tanggalMillis))
 
-            db.runTransaction { transaction ->
+            val receipt = db.runTransaction { transaction ->
                 val freshSiswaSnap = transaction.get(siswaRef)
                 if (!freshSiswaSnap.exists()) {
                     throw IllegalStateException("Data siswa tidak ditemukan.")
@@ -570,6 +602,11 @@ class TabunganRepository(
                         currentSaldo - nominal
                     }
                 }
+                val freshNama = freshSiswaSnap.getString("nama")?.takeIf { it.isNotBlank() } ?: siswa.nama
+                val freshNis = freshSiswaSnap.getString("nis")?.takeIf { it.isNotBlank() } ?: siswa.nis
+                val freshKelas = freshSiswaSnap.getString("kelas")?.takeIf { it.isNotBlank() } ?: siswa.kelas
+                val freshOrtu = freshSiswaSnap.getString("id_ortu")?.takeIf { it.isNotBlank() } ?: siswa.id_ortu
+                val freshNoHp = freshSiswaSnap.getString("no_hp_ortu").orEmpty()
 
                 transaction.update(
                     siswaRef,
@@ -581,9 +618,9 @@ class TabunganRepository(
 
                 val transaksiPayload = mapOf(
                     "id_siswa" to siswa.id,
-                    "nama_siswa" to siswa.nama,
-                    "kelas" to siswa.kelas,
-                    "id_ortu" to siswa.id_ortu,
+                    "nama_siswa" to freshNama,
+                    "kelas" to freshKelas,
+                    "id_ortu" to freshOrtu,
                     "tanggal" to tanggalTimestamp,
                     "nominal" to nominal,
                     "jenis" to jenis.wireValue,
@@ -593,10 +630,24 @@ class TabunganRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                 )
                 transaction.set(transaksiRef, transaksiPayload)
-                null
+
+                TransaksiReceipt(
+                    transaksiId = transaksiRef.id,
+                    siswaId = siswa.id,
+                    nis = freshNis,
+                    namaSiswa = freshNama,
+                    kelas = freshKelas,
+                    noHpOrtu = freshNoHp,
+                    jenis = jenis,
+                    nominal = nominal,
+                    sisaSaldo = newSaldo,
+                    tanggalMillis = tanggalMillis,
+                    keterangan = cleanKet,
+                    namaPencatat = cleanPencatat,
+                )
             }.await()
 
-            Result.success(Unit)
+            Result.success(receipt)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -764,6 +815,7 @@ class TabunganRepository(
         val kelas: String,
         val idOrtu: String,
         val saldo: Long,
+        val noHpOrtu: String = "",
     )
 
     companion object {

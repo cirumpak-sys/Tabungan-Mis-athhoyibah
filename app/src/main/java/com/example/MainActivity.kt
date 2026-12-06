@@ -151,6 +151,7 @@ private fun AuthenticatedTabunganContent(currentUserId: String) {
                         onClearFeedback = viewModel::clearFeedback,
                         onAddSiswa = viewModel::addSiswa,
                         onUpdateSiswa = viewModel::updateSiswa,
+                        onSaveNoHpOrtu = viewModel::updateSiswaNoHpOrtu,
                         onImportSiswaBatch = viewModel::importSiswaBatch,
                         onNaikKelas = viewModel::naikKelas,
                         onDeleteSiswa = viewModel::deleteSiswa,
@@ -189,6 +190,7 @@ private fun AuthenticatedTabunganContent(currentUserId: String) {
                                 onSuccess = onSuccess
                             )
                         },
+                        onSaveNoHpOrtu = viewModel::updateSiswaNoHpOrtu,
                         onSignOut = performSignOut
                     )
 

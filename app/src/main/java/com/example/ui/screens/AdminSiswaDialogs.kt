@@ -73,8 +73,8 @@ fun AddEditSiswaDialog(
     ortuCandidates: List<AppUser>,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
-    onConfirmAdd: (nis: String, nama: String, kelas: String, idOrtu: String, saldoAwal: Long) -> Unit,
-    onConfirmEdit: (siswaId: String, nis: String, nama: String, kelas: String, idOrtu: String) -> Unit,
+    onConfirmAdd: (nis: String, nama: String, kelas: String, idOrtu: String, saldoAwal: Long, noHpOrtu: String) -> Unit,
+    onConfirmEdit: (siswaId: String, nis: String, nama: String, kelas: String, idOrtu: String, noHpOrtu: String) -> Unit,
 ) {
     val isEdit = initialSiswa != null
     var nis by remember(initialSiswa) { mutableStateOf(initialSiswa?.nis.orEmpty()) }
@@ -87,6 +87,7 @@ fun AddEditSiswaDialog(
                 .orEmpty()
         )
     }
+    var noHpOrtu by remember(initialSiswa) { mutableStateOf(initialSiswa?.no_hp_ortu.orEmpty()) }
     var saldoAwalText by remember(initialSiswa) { mutableStateOf("0") }
     var ortuPickerExpanded by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
@@ -170,6 +171,20 @@ fun AddEditSiswaDialog(
                         .fillMaxWidth()
                         .testTag("input_siswa_id_ortu")
                 )
+                OutlinedTextField(
+                    value = noHpOrtu,
+                    onValueChange = { if (it.length <= 25) noHpOrtu = it; errorMsg = null },
+                    label = { Text("No. WhatsApp Orang Tua (opsional)") },
+                    placeholder = { Text("Contoh: 081234567890") },
+                    supportingText = {
+                        Text("Digunakan untuk kirim bukti setoran/penarikan via wa.me.")
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_siswa_no_hp_ortu")
+                )
                 if (!isEdit) {
                     OutlinedTextField(
                         value = saldoAwalText,
@@ -195,6 +210,7 @@ fun AddEditSiswaDialog(
                 onClick = {
                     val cleanNis = nis.trim()
                     val cleanOrtu = idOrtu.trim().ifBlank { TabunganRepository.UNLINKED_ORTU_ID }
+                    val cleanNoHp = noHpOrtu.trim().take(25)
                     val saldo = saldoAwalText.toLongOrNull() ?: 0L
                     val duplicate = existingSiswaList.firstOrNull {
                         it.nis.trim() == cleanNis && it.id != initialSiswa?.id
@@ -208,9 +224,9 @@ fun AddEditSiswaDialog(
                             errorMsg = "Format UID Orang Tua tidak valid."
                         else -> {
                             if (initialSiswa != null) {
-                                onConfirmEdit(initialSiswa.id, cleanNis, nama, kelas, cleanOrtu)
+                                onConfirmEdit(initialSiswa.id, cleanNis, nama, kelas, cleanOrtu, cleanNoHp)
                             } else {
-                                onConfirmAdd(cleanNis, nama, kelas, cleanOrtu, saldo)
+                                onConfirmAdd(cleanNis, nama, kelas, cleanOrtu, saldo, cleanNoHp)
                             }
                         }
                     }
@@ -289,13 +305,13 @@ fun ImportSiswaDialog(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "nis,nama,kelas,id_ortu,saldo",
+                            text = "nis,nama,kelas,id_ortu,saldo,no_hp_ortu",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.primary
                         )
                         Text(
-                            text = "Mendukung pemisah koma (,) atau titik koma (;). Kolom id_ortu dan saldo boleh kosong.",
+                            text = "Mendukung pemisah koma (,) atau titik koma (;). Kolom id_ortu, saldo, dan no_hp_ortu boleh kosong.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -329,7 +345,7 @@ fun ImportSiswaDialog(
                     TextButton(
                         onClick = {
                             fileError = null
-                            csvText = "nis,nama,kelas,id_ortu,saldo\n2026001,Ahmad Zaid,1A,,50000\n2026002,Siti Fatimah,1A,,25000"
+                            csvText = "nis,nama,kelas,id_ortu,saldo,no_hp_ortu\n2026001,Ahmad Zaid,1A,,50000,081234567890\n2026002,Siti Fatimah,1A,,25000,085298765432"
                         },
                         modifier = Modifier
                             .heightIn(min = 48.dp)

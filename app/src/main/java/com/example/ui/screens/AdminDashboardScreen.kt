@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,11 +30,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SupervisorAccount
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
@@ -66,6 +69,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -79,15 +83,20 @@ import com.example.data.model.AppUser
 import com.example.data.model.JenisTransaksi
 import com.example.data.model.Siswa
 import com.example.data.model.Transaksi
+import com.example.data.model.TransaksiReceipt
 import com.example.data.model.UiState
 import com.example.data.model.UserRole
 import com.example.ui.ActionFeedback
+import com.example.ui.components.BuktiTransaksiDialog
 import com.example.ui.components.CatatTransaksiSheet
+import com.example.ui.components.DetailSiswaSheet
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.HeroBalanceCard
 import com.example.ui.components.ProfileHeaderBar
 import com.example.ui.components.TransaksiItemCard
+import com.example.ui.components.buildReceiptFromTransaksi
 import com.example.ui.components.formatRupiah
+import kotlinx.coroutines.launch
 
 private enum class AdminTab(val label: String, val icon: ImageVector) {
     RINGKASAN("Ringkasan", Icons.Default.AccountBalance),
@@ -103,22 +112,33 @@ fun AdminDashboardScreen(
     allUsersState: UiState<List<AppUser>>,
     feedback: ActionFeedback,
     onClearFeedback: () -> Unit,
-    onAddSiswa: (nis: String, nama: String, kelas: String, idOrtu: String, saldoAwal: Long, onSuccess: () -> Unit) -> Unit,
-    onUpdateSiswa: (siswaId: String, nis: String, nama: String, kelas: String, idOrtu: String, onSuccess: () -> Unit) -> Unit,
+    onAddSiswa: (nis: String, nama: String, kelas: String, idOrtu: String, saldoAwal: Long, noHpOrtu: String, onSuccess: () -> Unit) -> Unit,
+    onUpdateSiswa: (siswaId: String, nis: String, nama: String, kelas: String, idOrtu: String, noHpOrtu: String, onSuccess: () -> Unit) -> Unit,
+    onSaveNoHpOrtu: (siswaId: String, noHpOrtu: String, onSuccess: () -> Unit) -> Unit,
     onImportSiswaBatch: (rows: List<TabunganRepository.SiswaImportRow>, onSuccess: () -> Unit) -> Unit,
     onNaikKelas: (siswaIds: List<String>, kelasTujuan: String, onSuccess: () -> Unit) -> Unit,
     onDeleteSiswa: (siswaId: String) -> Unit,
     onSaveUserRole: (uid: String, nama: String, role: UserRole, kelas: String, email: String?, onSuccess: () -> Unit) -> Unit,
     onDeleteUser: (uid: String) -> Unit,
-    onCatatTransaksi: (siswa: Siswa, nominal: Long, jenis: JenisTransaksi, tanggalMillis: Long, keterangan: String, onSuccess: () -> Unit) -> Unit,
+    onCatatTransaksi: (siswa: Siswa, nominal: Long, jenis: JenisTransaksi, tanggalMillis: Long, keterangan: String, onSuccess: (TransaksiReceipt) -> Unit) -> Unit,
     onKoreksiTransaksi: (transaksiId: String, newNominal: Long, newJenis: JenisTransaksi, newTanggalMillis: Long, newKeterangan: String, onSuccess: () -> Unit) -> Unit,
     onDeleteTransaksi: (transaksiId: String, onSuccess: () -> Unit) -> Unit,
     onSignOut: () -> Unit,
 ) {
     var selectedTab by remember { mutableStateOf(AdminTab.RINGKASAN) }
     var selectedRingkasanKelas by remember { mutableStateOf("") }
+    var ringkasanTransaksiQuery by remember { mutableStateOf("") }
+    var ringkasanJenisFilter by remember { mutableStateOf<JenisTransaksi?>(null) }
+    var siswaSearchQuery by remember { mutableStateOf("") }
+    var siswaKelasFilter by remember { mutableStateOf("") }
+    var onlyUnlinkedSiswa by remember { mutableStateOf(false) }
+    var userSearchQuery by remember { mutableStateOf("") }
+    var userRoleFilter by remember { mutableStateOf<UserRole?>(null) }
+
     var showTransaksiSheet by remember { mutableStateOf(false) }
     var preselectedSiswa by remember { mutableStateOf<Siswa?>(null) }
+    var detailSiswaId by remember { mutableStateOf<String?>(null) }
+    var activeReceipt by remember { mutableStateOf<TransaksiReceipt?>(null) }
     var showAddSiswaDialog by remember { mutableStateOf(false) }
     var editingSiswa by remember { mutableStateOf<Siswa?>(null) }
     var showImportSiswaDialog by remember { mutableStateOf(false) }
@@ -131,6 +151,7 @@ fun AdminDashboardScreen(
     var pendingDeleteTransaksi by remember { mutableStateOf<Transaksi?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(feedback.successMessage, feedback.errorMessage) {
         val msg = feedback.successMessage ?: feedback.errorMessage
@@ -143,6 +164,7 @@ fun AdminDashboardScreen(
     val siswaList = (siswaState as? UiState.Success)?.data.orEmpty()
     val transaksiList = (transaksiState as? UiState.Success)?.data.orEmpty()
     val usersList = (allUsersState as? UiState.Success)?.data.orEmpty()
+    val siswaMap = remember(siswaList) { siswaList.associateBy { it.id } }
 
     val ringkasanKelasOptions = remember(siswaList, transaksiList) {
         (siswaList.map { it.kelas } + transaksiList.map { it.kelas })
@@ -160,6 +182,55 @@ fun AdminDashboardScreen(
         if (activeRingkasanKelas.isEmpty()) transaksiList
         else transaksiList.filter { it.kelas.equals(activeRingkasanKelas, ignoreCase = true) }
     }
+    val filteredRingkasanTransaksiList = remember(
+        ringkasanTransaksiList,
+        ringkasanTransaksiQuery,
+        ringkasanJenisFilter
+    ) {
+        val q = ringkasanTransaksiQuery.trim().lowercase()
+        ringkasanTransaksiList.filter { trx ->
+            val matchText = q.isEmpty() ||
+                trx.nama_siswa.lowercase().contains(q) ||
+                trx.keterangan.lowercase().contains(q)
+            val matchJenis = ringkasanJenisFilter == null || trx.jenisEnum == ringkasanJenisFilter
+            matchText && matchJenis
+        }
+    }
+
+    val activeSiswaKelasFilter = siswaKelasFilter.takeIf { it in ringkasanKelasOptions }.orEmpty()
+    val filteredSiswaList = remember(
+        siswaList,
+        siswaSearchQuery,
+        activeSiswaKelasFilter,
+        onlyUnlinkedSiswa
+    ) {
+        val q = siswaSearchQuery.trim().lowercase()
+        siswaList.filter { s ->
+            val matchText = q.isEmpty() ||
+                s.nama.lowercase().contains(q) ||
+                s.nis.lowercase().contains(q)
+            val matchKelas = activeSiswaKelasFilter.isEmpty() ||
+                s.kelas.equals(activeSiswaKelasFilter, ignoreCase = true)
+            val isUnlinked = s.id_ortu.isBlank() || s.id_ortu == TabunganRepository.UNLINKED_ORTU_ID
+            val matchLinked = !onlyUnlinkedSiswa || isUnlinked
+            matchText && matchKelas && matchLinked
+        }
+    }
+
+    val filteredUsersList = remember(usersList, userSearchQuery, userRoleFilter) {
+        val q = userSearchQuery.trim().lowercase()
+        usersList.filter { u ->
+            val matchText = q.isEmpty() ||
+                u.nama.lowercase().contains(q) ||
+                u.kelas.lowercase().contains(q) ||
+                u.email.lowercase().contains(q) ||
+                u.uid.lowercase().contains(q)
+            val matchRole = userRoleFilter == null || u.userRole == userRoleFilter
+            matchText && matchRole
+        }
+    }
+
+    val detailSiswa = detailSiswaId?.let { siswaMap[it] }
 
     if (showTransaksiSheet) {
         CatatTransaksiSheet(
@@ -169,10 +240,46 @@ fun AdminDashboardScreen(
             isSubmitting = feedback.isSubmitting,
             onDismiss = { showTransaksiSheet = false },
             onSubmit = { siswa, nominal, jenis, tanggalMillis, keterangan ->
-                onCatatTransaksi(siswa, nominal, jenis, tanggalMillis, keterangan) {
+                onCatatTransaksi(siswa, nominal, jenis, tanggalMillis, keterangan) { receipt ->
                     showTransaksiSheet = false
+                    activeReceipt = receipt
                 }
             }
+        )
+    }
+
+    detailSiswa?.let { targetSiswa ->
+        DetailSiswaSheet(
+            siswa = targetSiswa,
+            transaksiList = transaksiList,
+            onDismiss = { detailSiswaId = null },
+            onCatatTransaksi = { s ->
+                preselectedSiswa = s
+                showTransaksiSheet = true
+            },
+            onEditSiswa = { s -> editingSiswa = s },
+            onOpenReceipt = { trx ->
+                activeReceipt = buildReceiptFromTransaksi(trx, targetSiswa)
+            },
+            onKoreksiTransaksi = { trx -> editingTransaksi = trx },
+            onDeleteTransaksi = { trx -> pendingDeleteTransaksi = trx }
+        )
+    }
+
+    activeReceipt?.let { receipt ->
+        BuktiTransaksiDialog(
+            receipt = receipt,
+            canSendWhatsApp = true,
+            isSavingPhone = feedback.isSubmitting,
+            onSavePhone = { siswaId, newPhone ->
+                onSaveNoHpOrtu(siswaId, newPhone) {
+                    activeReceipt = receipt.copy(noHpOrtu = newPhone)
+                }
+            },
+            onCopyMessage = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            },
+            onDismiss = { activeReceipt = null }
         )
     }
 
@@ -186,13 +293,13 @@ fun AdminDashboardScreen(
                 showAddSiswaDialog = false
                 editingSiswa = null
             },
-            onConfirmAdd = { nis, nama, kelas, idOrtu, saldoAwal ->
-                onAddSiswa(nis, nama, kelas, idOrtu, saldoAwal) {
+            onConfirmAdd = { nis, nama, kelas, idOrtu, saldoAwal, noHpOrtu ->
+                onAddSiswa(nis, nama, kelas, idOrtu, saldoAwal, noHpOrtu) {
                     showAddSiswaDialog = false
                 }
             },
-            onConfirmEdit = { siswaId, nis, nama, kelas, idOrtu ->
-                onUpdateSiswa(siswaId, nis, nama, kelas, idOrtu) {
+            onConfirmEdit = { siswaId, nis, nama, kelas, idOrtu, noHpOrtu ->
+                onUpdateSiswa(siswaId, nis, nama, kelas, idOrtu, noHpOrtu) {
                     editingSiswa = null
                 }
             }
@@ -505,6 +612,51 @@ fun AdminDashboardScreen(
                                     )
                                 }
 
+                                if (ringkasanTransaksiList.isNotEmpty()) {
+                                    item {
+                                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                            OutlinedTextField(
+                                                value = ringkasanTransaksiQuery,
+                                                onValueChange = { ringkasanTransaksiQuery = it },
+                                                placeholder = { Text("Cari nama siswa atau keterangan...") },
+                                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                                trailingIcon = if (ringkasanTransaksiQuery.isNotEmpty()) {
+                                                    {
+                                                        IconButton(onClick = { ringkasanTransaksiQuery = "" }) {
+                                                            Icon(Icons.Default.Clear, contentDescription = "Hapus pencarian")
+                                                        }
+                                                    }
+                                                } else null,
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("admin_search_transaksi")
+                                            )
+                                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                FilterChip(
+                                                    selected = ringkasanJenisFilter == null,
+                                                    onClick = { ringkasanJenisFilter = null },
+                                                    label = { Text("Semua") },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                )
+                                                FilterChip(
+                                                    selected = ringkasanJenisFilter == JenisTransaksi.SETOR,
+                                                    onClick = { ringkasanJenisFilter = JenisTransaksi.SETOR },
+                                                    label = { Text("Setor") },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                )
+                                                FilterChip(
+                                                    selected = ringkasanJenisFilter == JenisTransaksi.TARIK,
+                                                    onClick = { ringkasanJenisFilter = JenisTransaksi.TARIK },
+                                                    label = { Text("Tarik") },
+                                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
                                 when (transaksiState) {
                                     is UiState.Loading -> item {
                                         Box(
@@ -535,10 +687,20 @@ fun AdminDashboardScreen(
                                                     }
                                                 )
                                             }
+                                        } else if (filteredRingkasanTransaksiList.isEmpty()) {
+                                            item {
+                                                EmptyStateCard(
+                                                    title = "Transaksi Tidak Ditemukan",
+                                                    message = "Tidak ada transaksi yang cocok dengan filter atau pencarian."
+                                                )
+                                            }
                                         } else {
-                                            items(ringkasanTransaksiList, key = { it.id }) { trx ->
+                                            items(filteredRingkasanTransaksiList, key = { it.id }) { trx ->
                                                 TransaksiItemCard(
                                                     transaksi = trx,
+                                                    onReceiptClick = {
+                                                        activeReceipt = buildReceiptFromTransaksi(trx, siswaMap[trx.id_siswa])
+                                                    },
                                                     onEditClick = { editingTransaksi = trx },
                                                     onDeleteClick = { pendingDeleteTransaksi = trx }
                                                 )
@@ -601,6 +763,59 @@ fun AdminDashboardScreen(
                                                 Text("Naik Kelas", maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
+
+                                        if (siswaList.isNotEmpty()) {
+                                            OutlinedTextField(
+                                                value = siswaSearchQuery,
+                                                onValueChange = { siswaSearchQuery = it },
+                                                placeholder = { Text("Cari nama atau NIS siswa...") },
+                                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                                trailingIcon = if (siswaSearchQuery.isNotEmpty()) {
+                                                    {
+                                                        IconButton(onClick = { siswaSearchQuery = "" }) {
+                                                            Icon(Icons.Default.Clear, contentDescription = "Hapus pencarian")
+                                                        }
+                                                    }
+                                                } else null,
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("admin_search_siswa")
+                                            )
+
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                item {
+                                                    FilterChip(
+                                                        selected = activeSiswaKelasFilter.isEmpty() && !onlyUnlinkedSiswa,
+                                                        onClick = {
+                                                            siswaKelasFilter = ""
+                                                            onlyUnlinkedSiswa = false
+                                                        },
+                                                        label = { Text("Semua (${siswaList.size})") },
+                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    )
+                                                }
+                                                item {
+                                                    FilterChip(
+                                                        selected = onlyUnlinkedSiswa,
+                                                        onClick = { onlyUnlinkedSiswa = !onlyUnlinkedSiswa },
+                                                        label = { Text("Belum Tertaut") },
+                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    )
+                                                }
+                                                items(ringkasanKelasOptions) { kelas ->
+                                                    FilterChip(
+                                                        selected = activeSiswaKelasFilter == kelas,
+                                                        onClick = {
+                                                            siswaKelasFilter = if (activeSiswaKelasFilter == kelas) "" else kelas
+                                                        },
+                                                        label = { Text("Kelas $kelas") },
+                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -627,10 +842,18 @@ fun AdminDashboardScreen(
                                                     message = "Tekan Tambah Data Siswa atau Impor CSV untuk mendaftarkan siswa madrasah."
                                                 )
                                             }
+                                        } else if (filteredSiswaList.isEmpty()) {
+                                            item {
+                                                EmptyStateCard(
+                                                    title = "Siswa Tidak Ditemukan",
+                                                    message = "Tidak ada siswa yang sesuai dengan filter atau pencarian."
+                                                )
+                                            }
                                         } else {
-                                            items(siswaList, key = { it.id }) { siswa ->
+                                            items(filteredSiswaList, key = { it.id }) { siswa ->
                                                 AdminSiswaCard(
                                                     siswa = siswa,
+                                                    onDetailClick = { detailSiswaId = siswa.id },
                                                     onTransaksiClick = {
                                                         preselectedSiswa = siswa
                                                         showTransaksiSheet = true
@@ -646,24 +869,68 @@ fun AdminDashboardScreen(
 
                             AdminTab.GURU -> {
                                 item {
-                                    Button(
-                                        onClick = {
-                                            editingUser = null
-                                            showAddGuruDialog = true
-                                        },
-                                        shape = RoundedCornerShape(16.dp),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(56.dp)
-                                            .testTag("admin_tambah_guru_button")
-                                    ) {
-                                        Icon(Icons.Default.School, contentDescription = null)
-                                        Spacer(modifier = Modifier.width(10.dp))
-                                        Text(
-                                            text = "Tambah / Atur Guru & Peran",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold
-                                        )
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Button(
+                                            onClick = {
+                                                editingUser = null
+                                                showAddGuruDialog = true
+                                            },
+                                            shape = RoundedCornerShape(16.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(56.dp)
+                                                .testTag("admin_tambah_guru_button")
+                                        ) {
+                                            Icon(Icons.Default.School, contentDescription = null)
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = "Tambah / Atur Guru & Peran",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+
+                                        if (usersList.isNotEmpty()) {
+                                            OutlinedTextField(
+                                                value = userSearchQuery,
+                                                onValueChange = { userSearchQuery = it },
+                                                placeholder = { Text("Cari nama, kelas, email, atau UID...") },
+                                                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                                                trailingIcon = if (userSearchQuery.isNotEmpty()) {
+                                                    {
+                                                        IconButton(onClick = { userSearchQuery = "" }) {
+                                                            Icon(Icons.Default.Clear, contentDescription = "Hapus pencarian")
+                                                        }
+                                                    }
+                                                } else null,
+                                                singleLine = true,
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("admin_search_user")
+                                            )
+
+                                            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                item {
+                                                    FilterChip(
+                                                        selected = userRoleFilter == null,
+                                                        onClick = { userRoleFilter = null },
+                                                        label = { Text("Semua (${usersList.size})") },
+                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    )
+                                                }
+                                                items(UserRole.entries) { roleOption ->
+                                                    FilterChip(
+                                                        selected = userRoleFilter == roleOption,
+                                                        onClick = {
+                                                            userRoleFilter = if (userRoleFilter == roleOption) null else roleOption
+                                                        },
+                                                        label = { Text(roleOption.displayLabel) },
+                                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
 
@@ -690,8 +957,15 @@ fun AdminDashboardScreen(
                                                     message = "Guru atau Orang Tua yang sudah masuk dengan Google akan muncul di sini."
                                                 )
                                             }
+                                        } else if (filteredUsersList.isEmpty()) {
+                                            item {
+                                                EmptyStateCard(
+                                                    title = "Pengguna Tidak Ditemukan",
+                                                    message = "Tidak ada pengguna yang cocok dengan filter atau pencarian."
+                                                )
+                                            }
                                         } else {
-                                            items(usersList, key = { it.uid }) { user ->
+                                            items(filteredUsersList, key = { it.uid }) { user ->
                                                 AdminUserCard(
                                                     user = user,
                                                     isSelf = user.uid == currentUser.uid,
@@ -714,6 +988,7 @@ fun AdminDashboardScreen(
 @Composable
 private fun AdminSiswaCard(
     siswa: Siswa,
+    onDetailClick: () -> Unit,
     onTransaksiClick: () -> Unit,
     onEditClick: () -> Unit,
     onDeleteClick: () -> Unit,
@@ -725,6 +1000,7 @@ private fun AdminSiswaCard(
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onDetailClick)
             .testTag("admin_siswa_card_${siswa.id}")
     ) {
         Column(
@@ -754,6 +1030,15 @@ private fun AdminSiswaCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    if (siswa.no_hp_ortu.isNotBlank()) {
+                        Text(
+                            text = "WA Ortu: ${siswa.no_hp_ortu}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Text(
                     text = formatRupiah(siswa.saldo),

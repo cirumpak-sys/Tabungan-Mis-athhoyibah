@@ -155,10 +155,14 @@
       <section id="tab-siswa" class="tab-panel hidden">
         <div class="card">
           <div class="toolbar">
-            <input id="search-siswa" class="input" type="search" placeholder="Cari nama atau NIS siswa..." />
+            <input id="search-siswa" class="input" type="search" placeholder="Cari nama, NIS, atau no. WA..." />
             <select id="filter-kelas-siswa" class="input select-sm">
               <option value="">Semua Kelas</option>
             </select>
+            <label class="checkbox-inline">
+              <input id="filter-unlinked-siswa" type="checkbox" />
+              <span>Belum Tertaut</span>
+            </label>
             <button id="btn-open-import-siswa" class="btn btn-primary btn-sm" type="button">Impor CSV</button>
             <button id="btn-open-naik-kelas" class="btn btn-ghost btn-sm" type="button">Naik Kelas</button>
             <button id="btn-export-siswa" class="btn btn-outline btn-sm" type="button">Ekspor CSV</button>
@@ -235,6 +239,9 @@
         <div class="card">
           <div class="toolbar">
             <input id="search-transaksi" class="input" type="search" placeholder="Cari nama siswa atau keterangan..." />
+            <select id="filter-kelas-transaksi" class="input select-sm">
+              <option value="">Semua Kelas</option>
+            </select>
             <select id="filter-jenis-transaksi" class="input select-sm">
               <option value="">Semua Jenis</option>
               <option value="setor">Setor (Pemasukan)</option>
@@ -292,6 +299,10 @@
       <label class="field">
         <span>UID Orang Tua (id_ortu — opsional)</span>
         <input id="siswa-id-ortu" class="input" type="text" maxlength="128" placeholder="Kosongkan jika akun orang tua belum mendaftar" />
+      </label>
+      <label class="field">
+        <span>No. WhatsApp Orang Tua (opsional)</span>
+        <input id="siswa-no-hp-ortu" class="input" type="tel" maxlength="25" placeholder="Contoh: 081234567890" />
       </label>
       <label id="field-saldo-awal" class="field">
         <span>Saldo Awal (Rp)</span>
@@ -386,10 +397,10 @@
     <form id="form-import-siswa" method="dialog" class="modal-card">
       <h3>Impor Data Siswa (CSV)</h3>
       <div class="info-box">
-        <div><strong>Format kolom:</strong> <code>nis,nama,kelas,id_ortu,saldo</code></div>
+        <div><strong>Format kolom:</strong> <code>nis,nama,kelas,id_ortu,saldo,no_hp_ortu</code></div>
         <div class="muted-sm">
           Mendukung pemisah koma (<code>,</code>) maupun titik koma (<code>;</code>) dari Excel.
-          Kolom <code>id_ortu</code> dan <code>saldo</code> boleh dikosongkan.
+          Kolom <code>id_ortu</code>, <code>saldo</code>, dan <code>no_hp_ortu</code> boleh dikosongkan.
         </div>
       </div>
 
@@ -404,7 +415,7 @@
           id="import-csv-text"
           class="input textarea"
           rows="5"
-          placeholder="nis,nama,kelas,id_ortu,saldo&#10;2026001,Ahmad Zaid,1A,,50000&#10;2026002,Siti Fatimah,1A,,25000"
+          placeholder="nis,nama,kelas,id_ortu,saldo,no_hp_ortu&#10;2026001,Ahmad Zaid,1A,,50000,081234567890&#10;2026002,Siti Fatimah,1A,,25000,"
         ></textarea>
       </label>
 
@@ -419,6 +430,7 @@
               <th>Nama Siswa</th>
               <th>Kelas</th>
               <th>Orang Tua</th>
+              <th>No. WA Ortu</th>
               <th>Saldo Awal</th>
             </tr>
           </thead>
@@ -559,6 +571,120 @@
         <button id="btn-submit-koreksi-trx" class="btn btn-primary" type="submit">Simpan Koreksi</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- MODAL: DETAIL BUKU TABUNGAN SISWA -->
+  <dialog id="modal-detail-siswa" class="modal modal-lg">
+    <div class="modal-card">
+      <div class="card-header" style="margin-bottom: 0;">
+        <div>
+          <h3 id="detail-siswa-nama">Buku Tabungan Siswa</h3>
+          <div id="detail-siswa-meta" class="muted-sm"></div>
+        </div>
+        <button id="btn-detail-siswa-edit" class="btn btn-outline btn-sm" type="button">Edit Profil</button>
+      </div>
+
+      <div class="ledger-summary-grid">
+        <div class="ledger-stat">
+          <div class="ledger-stat-label">Saldo Saat Ini</div>
+          <div id="detail-siswa-saldo" class="ledger-stat-val amount-income">Rp 0</div>
+        </div>
+        <div class="ledger-stat">
+          <div class="ledger-stat-label">Total Setoran</div>
+          <div id="detail-siswa-setor" class="ledger-stat-val amount-income">Rp 0</div>
+        </div>
+        <div class="ledger-stat">
+          <div class="ledger-stat-label">Total Penarikan</div>
+          <div id="detail-siswa-tarik" class="ledger-stat-val amount-expense">Rp 0</div>
+        </div>
+      </div>
+
+      <div class="row-actions">
+        <button id="btn-detail-siswa-trx" class="btn btn-income btn-sm" type="button">+ Catat Transaksi</button>
+        <button id="btn-detail-siswa-wa" class="btn btn-primary btn-sm" type="button">Kirim Rekap WA (wa.me)</button>
+      </div>
+
+      <div class="table-wrap preview-wrap" style="max-height: 260px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Tanggal</th>
+              <th>Jenis</th>
+              <th>Nominal</th>
+              <th>Keterangan</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="detail-siswa-trx-body"></tbody>
+        </table>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-close-detail-siswa" class="btn btn-outline" type="button">Tutup</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- MODAL: BUKTI TRANSAKSI & WHATSAPP (wa.me) -->
+  <dialog id="modal-bukti-transaksi" class="modal">
+    <div class="modal-card">
+      <h3>Bukti Transaksi &amp; Notifikasi WA</h3>
+
+      <div id="bukti-banner" class="receipt-banner income">
+        <div id="bukti-jenis-label" class="receipt-banner-label">Saldo Masuk (Setoran)</div>
+        <div id="bukti-nominal" class="receipt-banner-amount">+ Rp 0</div>
+      </div>
+
+      <div class="receipt-details">
+        <div class="receipt-row">
+          <span class="receipt-row-label">Siswa</span>
+          <span id="bukti-siswa" class="receipt-row-val">-</span>
+        </div>
+        <div class="receipt-row">
+          <span class="receipt-row-label">NIS / Kelas</span>
+          <span id="bukti-nis-kelas" class="receipt-row-val">-</span>
+        </div>
+        <div class="receipt-row">
+          <span class="receipt-row-label">Tanggal</span>
+          <span id="bukti-tanggal" class="receipt-row-val">-</span>
+        </div>
+        <div class="receipt-row">
+          <span class="receipt-row-label">Keterangan</span>
+          <span id="bukti-keterangan" class="receipt-row-val">-</span>
+        </div>
+        <div class="receipt-row">
+          <span class="receipt-row-label">Pencatat</span>
+          <span id="bukti-pencatat" class="receipt-row-val">-</span>
+        </div>
+        <div class="receipt-balance-row">
+          <span>Sisa Saldo Sekarang</span>
+          <span id="bukti-sisa-saldo" class="receipt-balance-val">Rp 0</span>
+        </div>
+      </div>
+
+      <label class="field">
+        <span>No. WhatsApp Orang Tua (opsional)</span>
+        <input id="bukti-wa-phone" class="input" type="tel" maxlength="25" placeholder="Contoh: 081234567890" />
+        <span id="bukti-wa-hint" class="muted-sm" style="font-weight: 400;"></span>
+      </label>
+
+      <div id="bukti-save-phone-wrap" class="hidden">
+        <button id="btn-save-bukti-wa-phone" class="btn btn-ghost btn-sm" type="button">
+          Simpan No. WA ke Profil Siswa
+        </button>
+      </div>
+
+      <div class="row-actions" style="justify-content: stretch;">
+        <button id="btn-kirim-bukti-wa" class="btn btn-income" style="flex: 1;" type="button">
+          Kirim via WhatsApp (wa.me)
+        </button>
+        <button id="btn-copy-bukti-wa" class="btn btn-outline" type="button">Salin Teks</button>
+      </div>
+
+      <div class="modal-actions">
+        <button id="btn-close-bukti-transaksi" class="btn btn-outline" type="button">Tutup</button>
+      </div>
+    </div>
   </dialog>
 
   <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.2/dist/jspdf.umd.min.js"></script>

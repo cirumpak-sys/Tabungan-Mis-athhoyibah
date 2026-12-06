@@ -7,6 +7,7 @@ import com.example.data.model.AppUser
 import com.example.data.model.JenisTransaksi
 import com.example.data.model.Siswa
 import com.example.data.model.Transaksi
+import com.example.data.model.TransaksiReceipt
 import com.example.data.model.UiState
 import com.example.data.model.UserRole
 import com.google.firebase.Firebase
@@ -226,11 +227,12 @@ class TabunganViewModel(
         kelas: String,
         idOrtu: String,
         saldoAwal: Long,
+        noHpOrtu: String = "",
         onSuccess: () -> Unit = {},
     ) {
         viewModelScope.launch {
             _feedback.value = ActionFeedback(isSubmitting = true)
-            repository.addSiswa(nis, nama, kelas, idOrtu, saldoAwal)
+            repository.addSiswa(nis, nama, kelas, idOrtu, saldoAwal, noHpOrtu)
                 .onSuccess {
                     _feedback.value = ActionFeedback(
                         isSubmitting = false,
@@ -272,11 +274,12 @@ class TabunganViewModel(
         nama: String,
         kelas: String,
         idOrtu: String,
+        noHpOrtu: String = "",
         onSuccess: () -> Unit = {},
     ) {
         viewModelScope.launch {
             _feedback.value = ActionFeedback(isSubmitting = true)
-            repository.updateSiswa(siswaId, nis, nama, kelas, idOrtu)
+            repository.updateSiswa(siswaId, nis, nama, kelas, idOrtu, noHpOrtu)
                 .onSuccess { syncedCount ->
                     val msg = if (syncedCount > 0) {
                         "Data siswa diperbarui ($syncedCount riwayat transaksi ikut disinkronkan)."
@@ -293,6 +296,30 @@ class TabunganViewModel(
                     _feedback.value = ActionFeedback(
                         isSubmitting = false,
                         errorMessage = err.localizedMessage ?: "Gagal memperbarui siswa."
+                    )
+                }
+        }
+    }
+
+    fun updateSiswaNoHpOrtu(
+        siswaId: String,
+        noHpOrtu: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _feedback.value = ActionFeedback(isSubmitting = true)
+            repository.updateSiswaNoHpOrtu(siswaId, noHpOrtu)
+                .onSuccess {
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        successMessage = "Nomor WhatsApp orang tua disimpan."
+                    )
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        errorMessage = err.localizedMessage ?: "Gagal menyimpan nomor WhatsApp."
                     )
                 }
         }
@@ -376,6 +403,7 @@ class TabunganViewModel(
                 val idOrtu = cols.getOrNull(3)?.trim().orEmpty().ifBlank { TabunganRepository.UNLINKED_ORTU_ID }
                 val saldoRaw = cols.getOrNull(4)?.trim()?.filter(Char::isDigit).orEmpty()
                 val saldo = saldoRaw.toLongOrNull() ?: 0L
+                val noHpOrtu = cols.getOrNull(5)?.trim()?.take(25).orEmpty()
 
                 when {
                     nis.isEmpty() || nis.length > 30 ->
@@ -390,7 +418,7 @@ class TabunganViewModel(
                         errors.add("Baris ${index + 1}: Kelas wajib 1-20 karakter.")
                     !idOrtu.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) ->
                         errors.add("Baris ${index + 1}: UID Orang Tua tidak valid.")
-                    else -> rows.add(TabunganRepository.SiswaImportRow(nis, nama, kelas, idOrtu, saldo))
+                    else -> rows.add(TabunganRepository.SiswaImportRow(nis, nama, kelas, idOrtu, saldo, noHpOrtu))
                 }
             }
             return rows to errors
@@ -440,7 +468,7 @@ class TabunganViewModel(
         tanggalMillis: Long,
         keterangan: String,
         pencatatNama: String,
-        onSuccess: () -> Unit = {},
+        onSuccess: (TransaksiReceipt) -> Unit = {},
     ) {
         viewModelScope.launch {
             _feedback.value = ActionFeedback(isSubmitting = true)
@@ -452,13 +480,13 @@ class TabunganViewModel(
                 keterangan = keterangan,
                 pencatatNama = pencatatNama
             )
-                .onSuccess {
+                .onSuccess { receipt ->
                     val label = if (jenis == JenisTransaksi.SETOR) "Setoran" else "Penarikan"
                     _feedback.value = ActionFeedback(
                         isSubmitting = false,
                         successMessage = "$label untuk ${siswa.nama} berhasil dicatat."
                     )
-                    onSuccess()
+                    onSuccess(receipt)
                 }
                 .onFailure { err ->
                     _feedback.value = ActionFeedback(

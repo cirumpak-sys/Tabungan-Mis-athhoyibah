@@ -81,6 +81,7 @@ service cloud.firestore {
              data.nama is string && data.nama.size() >= 1 && data.nama.size() <= 80 &&
              data.kelas is string && data.kelas.size() >= 1 && data.kelas.size() <= 20 &&
              data.id_ortu is string && isValidId(data.id_ortu) &&
+             (!('no_hp_ortu' in data) || (data.no_hp_ortu is string && data.no_hp_ortu.size() <= 25)) &&
              data.saldo is int && data.saldo >= 0 && data.saldo <= 1000000000 &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -157,7 +158,7 @@ service cloud.firestore {
                        isValidId(siswaId) &&
                        isValidSiswa(incoming()) &&
                        incoming().keys().hasAll(['nis', 'nama', 'kelas', 'id_ortu', 'saldo', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['nis', 'nama', 'kelas', 'id_ortu', 'saldo', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['nis', 'nama', 'kelas', 'id_ortu', 'no_hp_ortu', 'saldo', 'createdAt', 'updatedAt']) &&
                        isAdmin();
 
       allow update: if isSignedIn() &&
@@ -173,8 +174,16 @@ service cloud.firestore {
                            incoming().nama == existing().nama &&
                            incoming().kelas == existing().kelas &&
                            incoming().id_ortu == existing().id_ortu &&
-                           incoming().saldo >= existing().saldo &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['saldo', 'updatedAt'])
+                           (
+                             (
+                               incoming().saldo >= existing().saldo &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['saldo', 'updatedAt'])
+                             ) ||
+                             (
+                               incoming().saldo == existing().saldo &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['no_hp_ortu', 'updatedAt'])
+                             )
+                           )
                          )
                        );
 

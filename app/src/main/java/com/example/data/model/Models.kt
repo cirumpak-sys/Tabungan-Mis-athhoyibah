@@ -53,6 +53,7 @@ data class Siswa(
     val nama: String = "",
     val kelas: String = "",
     val id_ortu: String = "",
+    val no_hp_ortu: String = "",
     val saldo: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
@@ -77,6 +78,21 @@ data class Transaksi(
     val jenisEnum: JenisTransaksi
         get() = JenisTransaksi.fromWire(jenis)
 }
+
+data class TransaksiReceipt(
+    val transaksiId: String,
+    val siswaId: String,
+    val nis: String,
+    val namaSiswa: String,
+    val kelas: String,
+    val noHpOrtu: String,
+    val jenis: JenisTransaksi,
+    val nominal: Long,
+    val sisaSaldo: Long,
+    val tanggalMillis: Long,
+    val keterangan: String,
+    val namaPencatat: String,
+)
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>

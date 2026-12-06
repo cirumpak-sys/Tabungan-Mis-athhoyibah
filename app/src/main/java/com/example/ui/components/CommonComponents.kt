@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -298,6 +299,8 @@ fun HeroBalanceCard(
 fun TransaksiItemCard(
     transaksi: Transaksi,
     showStudentName: Boolean = true,
+    onReceiptClick: (() -> Unit)? = null,
+    receiptLabel: String = "Bukti / WA",
     onEditClick: (() -> Unit)? = null,
     onDeleteClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
@@ -405,12 +408,29 @@ fun TransaksiItemCard(
                 )
             }
 
-            if (onEditClick != null || onDeleteClick != null) {
+            if (onReceiptClick != null || onEditClick != null || onDeleteClick != null) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (onReceiptClick != null) {
+                        TextButton(
+                            onClick = onReceiptClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("bukti_transaksi_${transaksi.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ReceiptLong,
+                                contentDescription = null,
+                                tint = semanticColors.income,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(receiptLabel, color = semanticColors.income)
+                        }
+                    }
                     if (onEditClick != null) {
                         TextButton(
                             onClick = onEditClick,

@@ -301,6 +301,9 @@ function renderAll() {
   renderOrtuTable();
   renderTransaksiTable();
   populateClassFilter();
+  if (typeof modalDetailSiswa !== "undefined" && modalDetailSiswa.open && activeDetailSiswaId) {
+    renderDetailSiswaModal(activeDetailSiswaId);
+  }
 }
 
 function renderStats() {
@@ -375,6 +378,12 @@ function buildTransaksiRow(t) {
   const actions = document.createElement("div");
   actions.className = "row-actions";
 
+  const btnBukti = document.createElement("button");
+  btnBukti.type = "button";
+  btnBukti.className = "btn btn-ghost btn-sm";
+  btnBukti.textContent = "Bukti / WA";
+  btnBukti.addEventListener("click", () => openBuktiTransaksiModal(buildReceiptFromTransaksi(t)));
+
   const btnEdit = document.createElement("button");
   btnEdit.type = "button";
   btnEdit.className = "btn btn-outline btn-sm";
@@ -387,7 +396,7 @@ function buildTransaksiRow(t) {
   btnCancel.textContent = "Batalkan";
   btnCancel.addEventListener("click", () => cancelTransaksiRecord(t));
 
-  actions.append(btnEdit, btnCancel);
+  actions.append(btnBukti, btnEdit, btnCancel);
   actionTd.appendChild(actions);
   tr.appendChild(actionTd);
   return tr;
@@ -428,7 +437,7 @@ function populateClassFilter() {
     ),
   ].sort();
 
-  ["filter-kelas-siswa", "filter-kelas-ringkasan"].forEach((selectId) => {
+  ["filter-kelas-siswa", "filter-kelas-ringkasan", "filter-kelas-transaksi"].forEach((selectId) => {
     const select = document.getElementById(selectId);
     const currentVal = select.value;
     select.replaceChildren();
@@ -451,15 +460,19 @@ function renderSiswaTable() {
   tbody.replaceChildren();
   const q = document.getElementById("search-siswa").value.trim().toLowerCase();
   const kelasFilter = document.getElementById("filter-kelas-siswa").value;
+  const onlyUnlinked = document.getElementById("filter-unlinked-siswa").checked;
   const userMap = new Map(state.users.map((u) => [u.uid, u]));
 
   const filtered = state.siswa.filter((s) => {
     const matchText =
       !q ||
       (s.nama || "").toLowerCase().includes(q) ||
-      (s.nis || "").toLowerCase().includes(q);
-    const matchClass = !kelasFilter || s.kelas === kelasFilter;
-    return matchText && matchClass;
+      (s.nis || "").toLowerCase().includes(q) ||
+      (s.no_hp_ortu || "").toLowerCase().includes(q);
+    const matchClass = !kelasFilter || (s.kelas || "").toUpperCase() === kelasFilter;
+    const isUnlinked = !s.id_ortu || s.id_ortu === UNLINKED_ORTU_ID;
+    const matchLinked = !onlyUnlinked || isUnlinked;
+    return matchText && matchClass && matchLinked;
   });
 
   if (!filtered.length) {
@@ -481,9 +494,17 @@ function renderSiswaTable() {
       ortuTd.appendChild(badge);
     } else {
       const ortuUser = userMap.get(s.id_ortu);
-      ortuTd.textContent = ortuUser
+      const ortuLine = document.createElement("div");
+      ortuLine.textContent = ortuUser
         ? `${ortuUser.nama} (${s.id_ortu.slice(0, 8)}...)`
         : s.id_ortu;
+      ortuTd.appendChild(ortuLine);
+    }
+    if (s.no_hp_ortu) {
+      const waLine = document.createElement("div");
+      waLine.className = "muted-sm";
+      waLine.textContent = `WA: ${s.no_hp_ortu}`;
+      ortuTd.appendChild(waLine);
     }
     tr.appendChild(ortuTd);
     tr.appendChild(tdText(formatRupiah(s.saldo), "amount-income"));
@@ -491,6 +512,12 @@ function renderSiswaTable() {
     const actionTd = document.createElement("td");
     const actions = document.createElement("div");
     actions.className = "row-actions";
+
+    const btnLedger = document.createElement("button");
+    btnLedger.type = "button";
+    btnLedger.className = "btn btn-ghost btn-sm";
+    btnLedger.textContent = "Buku";
+    btnLedger.addEventListener("click", () => openDetailSiswaModal(s.id));
 
     const btnTrx = document.createElement("button");
     btnTrx.type = "button";
@@ -510,7 +537,7 @@ function renderSiswaTable() {
     btnDel.textContent = "Hapus";
     btnDel.addEventListener("click", () => deleteSiswaRecord(s));
 
-    actions.append(btnTrx, btnEdit, btnDel);
+    actions.append(btnLedger, btnTrx, btnEdit, btnDel);
     actionTd.appendChild(actions);
     tr.appendChild(actionTd);
     tbody.appendChild(tr);
@@ -656,6 +683,7 @@ function renderTransaksiTable() {
   const tbody = document.getElementById("transaksi-table-body");
   tbody.replaceChildren();
   const q = document.getElementById("search-transaksi").value.trim().toLowerCase();
+  const kelasFilter = document.getElementById("filter-kelas-transaksi").value;
   const jenisFilter = document.getElementById("filter-jenis-transaksi").value;
 
   const filtered = state.transaksi.filter((t) => {
@@ -663,8 +691,9 @@ function renderTransaksiTable() {
       !q ||
       (t.nama_siswa || "").toLowerCase().includes(q) ||
       (t.keterangan || "").toLowerCase().includes(q);
+    const matchKelas = !kelasFilter || (t.kelas || "").toUpperCase() === kelasFilter;
     const matchJenis = !jenisFilter || t.jenis === jenisFilter;
-    return matchText && matchJenis;
+    return matchText && matchKelas && matchJenis;
   });
 
   if (!filtered.length) {
@@ -681,9 +710,11 @@ document.getElementById("filter-kelas-ringkasan").addEventListener("change", () 
 });
 document.getElementById("search-siswa").addEventListener("input", renderSiswaTable);
 document.getElementById("filter-kelas-siswa").addEventListener("change", renderSiswaTable);
+document.getElementById("filter-unlinked-siswa").addEventListener("change", renderSiswaTable);
 document.getElementById("search-guru").addEventListener("input", renderGuruTable);
 document.getElementById("search-ortu").addEventListener("input", renderOrtuTable);
 document.getElementById("search-transaksi").addEventListener("input", renderTransaksiTable);
+document.getElementById("filter-kelas-transaksi").addEventListener("change", renderTransaksiTable);
 document.getElementById("filter-jenis-transaksi").addEventListener("change", renderTransaksiTable);
 
 // Modal: Siswa (Create & Edit)
@@ -716,11 +747,13 @@ function openSiswaModal(existingSiswa = null) {
     document.getElementById("siswa-kelas").value = existingSiswa.kelas || "";
     document.getElementById("siswa-id-ortu").value =
       existingSiswa.id_ortu === UNLINKED_ORTU_ID ? "" : existingSiswa.id_ortu || "";
+    document.getElementById("siswa-no-hp-ortu").value = existingSiswa.no_hp_ortu || "";
     document.getElementById("field-saldo-awal").classList.add("hidden");
   } else {
     document.getElementById("modal-siswa-title").textContent = "Tambah Data Siswa";
     document.getElementById("siswa-doc-id").value = "";
     document.getElementById("form-siswa").reset();
+    document.getElementById("siswa-no-hp-ortu").value = "";
     document.getElementById("siswa-saldo").value = "0";
     document.getElementById("field-saldo-awal").classList.remove("hidden");
   }
@@ -745,6 +778,7 @@ document.getElementById("form-siswa").addEventListener("submit", async (e) => {
   const nama = document.getElementById("siswa-nama").value.trim();
   const kelas = document.getElementById("siswa-kelas").value.trim().toUpperCase();
   const idOrtu = document.getElementById("siswa-id-ortu").value.trim() || UNLINKED_ORTU_ID;
+  const noHpOrtu = document.getElementById("siswa-no-hp-ortu").value.trim().slice(0, 25);
   const saldo = Number.parseInt(document.getElementById("siswa-saldo").value || "0", 10);
 
   if (!nis || !nama || !kelas || !ID_REGEX.test(idOrtu)) {
@@ -769,6 +803,7 @@ document.getElementById("form-siswa").addEventListener("submit", async (e) => {
         nama,
         kelas,
         id_ortu: idOrtu,
+        no_hp_ortu: noHpOrtu,
         updatedAt: serverTimestamp(),
       });
 
@@ -802,6 +837,7 @@ document.getElementById("form-siswa").addEventListener("submit", async (e) => {
         nama,
         kelas,
         id_ortu: idOrtu,
+        no_hp_ortu: noHpOrtu,
         saldo: Number.isFinite(saldo) && saldo >= 0 ? saldo : 0,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -984,14 +1020,18 @@ document.getElementById("form-transaksi").addEventListener("submit", async (e) =
   const trxRef = doc(collection(db, "transaksi"));
 
   try {
-    await runTransaction(db, async (tx) => {
+    const receipt = await runTransaction(db, async (tx) => {
       const fresh = await tx.get(siswaRef);
       if (!fresh.exists()) throw new Error("Data siswa tidak ditemukan.");
-      const currentSaldo = Number(fresh.data().saldo) || 0;
+      const freshData = fresh.data();
+      const currentSaldo = Number(freshData.saldo) || 0;
       if (jenis === "tarik" && currentSaldo < nominal) {
         throw new Error(`Saldo siswa (${formatRupiah(currentSaldo)}) tidak mencukupi.`);
       }
       const nextSaldo = jenis === "setor" ? currentSaldo + nominal : currentSaldo - nominal;
+      const freshNama = freshData.nama || siswaObj.nama;
+      const freshKelas = freshData.kelas || siswaObj.kelas;
+      const freshIdOrtu = freshData.id_ortu || siswaObj.id_ortu;
 
       tx.update(siswaRef, {
         saldo: nextSaldo,
@@ -999,9 +1039,9 @@ document.getElementById("form-transaksi").addEventListener("submit", async (e) =
       });
       tx.set(trxRef, {
         id_siswa: siswaObj.id,
-        nama_siswa: siswaObj.nama,
-        kelas: siswaObj.kelas,
-        id_ortu: siswaObj.id_ortu,
+        nama_siswa: freshNama,
+        kelas: freshKelas,
+        id_ortu: freshIdOrtu,
         tanggal: Timestamp.fromDate(tanggalDate),
         nominal,
         jenis,
@@ -1010,10 +1050,26 @@ document.getElementById("form-transaksi").addEventListener("submit", async (e) =
         nama_guru: state.currentUser.nama,
         createdAt: serverTimestamp(),
       });
+
+      return {
+        transaksiId: trxRef.id,
+        siswaId: siswaObj.id,
+        nis: freshData.nis || siswaObj.nis || "",
+        namaSiswa: freshNama,
+        kelas: freshKelas,
+        noHpOrtu: freshData.no_hp_ortu || siswaObj.no_hp_ortu || "",
+        jenis,
+        nominal,
+        sisaSaldo: nextSaldo,
+        tanggalDate,
+        keterangan,
+        namaPencatat: state.currentUser.nama,
+      };
     });
 
     showToast(`Transaksi ${jenis} berhasil dicatat.`);
     modalTransaksi.close();
+    openBuktiTransaksiModal(receipt);
   } catch (err) {
     trxFormError.textContent = err?.message || "Gagal mencatat transaksi.";
     trxFormError.classList.remove("hidden");
@@ -1034,8 +1090,10 @@ function downloadCsv(filename, rows) {
 }
 
 document.getElementById("btn-export-siswa").addEventListener("click", () => {
-  const rows = [["NIS", "Nama", "Kelas", "UID Orang Tua", "Saldo (Rp)"]];
-  state.siswa.forEach((s) => rows.push([s.nis, s.nama, s.kelas, s.id_ortu, s.saldo]));
+  const rows = [["NIS", "Nama", "Kelas", "UID Orang Tua", "Saldo (Rp)", "No. WA Ortu"]];
+  state.siswa.forEach((s) =>
+    rows.push([s.nis, s.nama, s.kelas, s.id_ortu, s.saldo, s.no_hp_ortu || ""])
+  );
   downloadCsv("data-siswa-tabungan-mi.csv", rows);
 });
 
@@ -1124,6 +1182,7 @@ function parseSiswaCsv(rawText) {
     const idOrtu = (cols[3] || "").trim() || UNLINKED_ORTU_ID;
     const saldoDigits = (cols[4] || "").replace(/\D/g, "");
     const saldo = saldoDigits ? Number.parseInt(saldoDigits, 10) : 0;
+    const noHpOrtu = (cols[5] || "").trim().slice(0, 25);
 
     if (!nis || nis.length > 30) {
       errors.push(`Baris ${index + 1}: NIS wajib 1-30 karakter.`);
@@ -1141,7 +1200,7 @@ function parseSiswaCsv(rawText) {
       errors.push(`Baris ${index + 1}: Saldo tidak valid.`);
     } else {
       seenInCsv.add(nis);
-      rows.push({ nis, nama, kelas, id_ortu: idOrtu, saldo });
+      rows.push({ nis, nama, kelas, id_ortu: idOrtu, saldo, no_hp_ortu: noHpOrtu });
     }
   });
 
@@ -1182,6 +1241,7 @@ function updateImportPreview() {
     tr.appendChild(tdText(r.nama));
     tr.appendChild(tdText(r.kelas));
     tr.appendChild(tdText(r.id_ortu === UNLINKED_ORTU_ID ? "Belum tertaut" : r.id_ortu));
+    tr.appendChild(tdText(r.no_hp_ortu || "-"));
     tr.appendChild(tdText(formatRupiah(r.saldo), "amount-income"));
     importPreviewBody.appendChild(tr);
   });
@@ -1201,9 +1261,9 @@ document.getElementById("btn-cancel-import-siswa").addEventListener("click", () 
 
 document.getElementById("btn-download-csv-template").addEventListener("click", () => {
   downloadCsv("template-import-siswa.csv", [
-    ["nis", "nama", "kelas", "id_ortu", "saldo"],
-    ["2026001", "Ahmad Zaid", "1A", "", "50000"],
-    ["2026002", "Siti Fatimah", "1A", "", "25000"],
+    ["nis", "nama", "kelas", "id_ortu", "saldo", "no_hp_ortu"],
+    ["2026001", "Ahmad Zaid", "1A", "", "50000", "081234567890"],
+    ["2026002", "Siti Fatimah", "1A", "", "25000", ""],
   ]);
 });
 
@@ -1246,6 +1306,7 @@ document.getElementById("form-import-siswa").addEventListener("submit", async (e
           nama: row.nama,
           kelas: row.kelas,
           id_ortu: row.id_ortu,
+          no_hp_ortu: row.no_hp_ortu || "",
           saldo: row.saldo,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -2047,3 +2108,294 @@ async function cancelTransaksiRecord(trx) {
     showToast(`Gagal membatalkan transaksi: ${err?.message || err}`);
   }
 }
+
+// WhatsApp (wa.me), Bukti Transaksi, & Buku Tabungan Siswa
+const modalDetailSiswa = document.getElementById("modal-detail-siswa");
+const detailSiswaTrxBody = document.getElementById("detail-siswa-trx-body");
+let activeDetailSiswaId = null;
+
+const modalBuktiTransaksi = document.getElementById("modal-bukti-transaksi");
+const buktiWaPhoneInput = document.getElementById("bukti-wa-phone");
+const buktiWaHint = document.getElementById("bukti-wa-hint");
+const buktiSavePhoneWrap = document.getElementById("bukti-save-phone-wrap");
+const btnSaveBuktiWaPhone = document.getElementById("btn-save-bukti-wa-phone");
+let activeReceipt = null;
+
+function normalizeWhatsAppPhone(raw) {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("0")) return `62${digits.slice(1)}`;
+  if (digits.startsWith("8")) return `62${digits}`;
+  return digits;
+}
+
+function buildWhatsAppUrl(rawPhone, message) {
+  const normalized = normalizeWhatsAppPhone(rawPhone);
+  const encoded = encodeURIComponent(message);
+  return normalized.length >= 8
+    ? `https://wa.me/${normalized}?text=${encoded}`
+    : `https://wa.me/?text=${encoded}`;
+}
+
+function buildReceiptFromTransaksi(trx) {
+  const siswaObj = state.siswa.find((s) => s.id === trx.id_siswa) || null;
+  const dt = (trx.tanggal || trx.createdAt)?.toDate?.() || new Date();
+  return {
+    transaksiId: trx.id,
+    siswaId: trx.id_siswa || "",
+    nis: siswaObj?.nis || "",
+    namaSiswa: trx.nama_siswa || siswaObj?.nama || "-",
+    kelas: trx.kelas || siswaObj?.kelas || "-",
+    noHpOrtu: siswaObj?.no_hp_ortu || "",
+    jenis: trx.jenis === "tarik" ? "tarik" : "setor",
+    nominal: Number(trx.nominal) || 0,
+    sisaSaldo: siswaObj ? Number(siswaObj.saldo) || 0 : 0,
+    tanggalDate: dt,
+    keterangan: trx.keterangan || "",
+    namaPencatat: trx.nama_guru || "Admin",
+  };
+}
+
+function formatReceiptDate(dateObj) {
+  const d = dateObj instanceof Date && !Number.isNaN(dateObj.getTime()) ? dateObj : new Date();
+  return d.toLocaleDateString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+function buildWhatsAppReceiptMessage(receipt) {
+  const isSetor = receipt.jenis === "setor";
+  const jenisLabel = isSetor ? "Saldo Masuk (Setoran)" : "Saldo Keluar (Penarikan)";
+  const prefix = isSetor ? "+" : "-";
+  return [
+    "*BUKTI TRANSAKSI TABUNGAN*",
+    "*MIS Atthoyyibah*",
+    "------------------------",
+    `Nama Siswa : ${receipt.namaSiswa}`,
+    `NIS        : ${receipt.nis || "-"}`,
+    `Kelas      : ${receipt.kelas || "-"}`,
+    `Tanggal    : ${formatReceiptDate(receipt.tanggalDate)}`,
+    `Jenis      : ${jenisLabel}`,
+    `Nominal    : ${prefix} ${formatRupiah(receipt.nominal)}`,
+    `Keterangan : ${receipt.keterangan || "-"}`,
+    `Pencatat   : ${receipt.namaPencatat || "Admin"}`,
+    "------------------------",
+    `*Sisa Saldo Sekarang : ${formatRupiah(receipt.sisaSaldo)}*`,
+    "",
+    "Terima kasih atas kepercayaan Bapak/Ibu.",
+  ].join("\n");
+}
+
+function buildWhatsAppSummaryMessage(siswaObj, totalSetor, totalTarik, latestTrx) {
+  const lines = [
+    "*LAPORAN SALDO TABUNGAN SISWA*",
+    "*MIS Atthoyyibah*",
+    "------------------------",
+    `Nama Siswa    : ${siswaObj.nama || "-"}`,
+    `NIS           : ${siswaObj.nis || "-"}`,
+    `Kelas         : ${siswaObj.kelas || "-"}`,
+    `Total Setoran : ${formatRupiah(totalSetor)}`,
+    `Total Tarikan : ${formatRupiah(totalTarik)}`,
+  ];
+  if (latestTrx) {
+    const isSetor = latestTrx.jenis === "setor";
+    const label = isSetor ? "Setor" : "Tarik";
+    const prefix = isSetor ? "+" : "-";
+    lines.push(
+      `Transaksi Terakhir : ${label} ${prefix} ${formatRupiah(latestTrx.nominal)} (${formatDate(latestTrx.tanggal || latestTrx.createdAt)})`
+    );
+  }
+  lines.push(
+    "------------------------",
+    `*Sisa Saldo Saat Ini : ${formatRupiah(siswaObj.saldo)}*`,
+    "",
+    "Terima kasih atas kepercayaan Bapak/Ibu."
+  );
+  return lines.join("\n");
+}
+
+function syncBuktiWaPhoneHint() {
+  if (!activeReceipt) return;
+  const raw = buktiWaPhoneInput.value;
+  const normalized = normalizeWhatsAppPhone(raw);
+  buktiWaHint.textContent =
+    normalized.length >= 8
+      ? `Akan membuka chat wa.me/${normalized}`
+      : "Kosongkan jika ingin memilih kontak langsung di WhatsApp.";
+  const changed = raw.trim() !== (activeReceipt.noHpOrtu || "").trim();
+  buktiSavePhoneWrap.classList.toggle("hidden", !changed || !activeReceipt.siswaId);
+}
+
+function openBuktiTransaksiModal(receipt) {
+  activeReceipt = receipt;
+  const isSetor = receipt.jenis === "setor";
+  const banner = document.getElementById("bukti-banner");
+  banner.className = `receipt-banner ${isSetor ? "income" : "expense"}`;
+  document.getElementById("bukti-jenis-label").textContent = isSetor
+    ? "Saldo Masuk (Setoran)"
+    : "Saldo Keluar (Penarikan)";
+  document.getElementById("bukti-nominal").textContent =
+    `${isSetor ? "+" : "-"} ${formatRupiah(receipt.nominal)}`;
+  document.getElementById("bukti-siswa").textContent = receipt.namaSiswa || "-";
+  document.getElementById("bukti-nis-kelas").textContent =
+    `${receipt.nis || "-"} • Kelas ${receipt.kelas || "-"}`;
+  document.getElementById("bukti-tanggal").textContent = formatReceiptDate(receipt.tanggalDate);
+  document.getElementById("bukti-keterangan").textContent = receipt.keterangan || "-";
+  document.getElementById("bukti-pencatat").textContent = receipt.namaPencatat || "Admin";
+  document.getElementById("bukti-sisa-saldo").textContent = formatRupiah(receipt.sisaSaldo);
+
+  buktiWaPhoneInput.value = receipt.noHpOrtu || "";
+  syncBuktiWaPhoneHint();
+  modalBuktiTransaksi.showModal();
+}
+
+buktiWaPhoneInput.addEventListener("input", syncBuktiWaPhoneHint);
+
+btnSaveBuktiWaPhone.addEventListener("click", async () => {
+  if (!activeReceipt || !activeReceipt.siswaId) return;
+  const nextPhone = buktiWaPhoneInput.value.trim().slice(0, 25);
+  btnSaveBuktiWaPhone.disabled = true;
+  try {
+    await updateDoc(doc(db, "siswa", activeReceipt.siswaId), {
+      no_hp_ortu: nextPhone,
+      updatedAt: serverTimestamp(),
+    });
+    activeReceipt.noHpOrtu = nextPhone;
+    syncBuktiWaPhoneHint();
+    showToast("Nomor WhatsApp orang tua disimpan ke profil siswa.");
+  } catch (err) {
+    showToast(`Gagal menyimpan nomor WA: ${err?.message || err}`);
+  } finally {
+    btnSaveBuktiWaPhone.disabled = false;
+  }
+});
+
+document.getElementById("btn-kirim-bukti-wa").addEventListener("click", () => {
+  if (!activeReceipt) return;
+  const url = buildWhatsAppUrl(buktiWaPhoneInput.value, buildWhatsAppReceiptMessage(activeReceipt));
+  window.open(url, "_blank", "noopener,noreferrer");
+});
+
+document.getElementById("btn-copy-bukti-wa").addEventListener("click", async () => {
+  if (!activeReceipt) return;
+  try {
+    await navigator.clipboard.writeText(buildWhatsAppReceiptMessage(activeReceipt));
+    showToast("Teks bukti transaksi disalin.");
+  } catch {
+    showToast("Gagal menyalin teks ke clipboard.");
+  }
+});
+
+document.getElementById("btn-close-bukti-transaksi").addEventListener("click", () => {
+  modalBuktiTransaksi.close();
+});
+
+function renderDetailSiswaModal(siswaId) {
+  const s = state.siswa.find((item) => item.id === siswaId);
+  if (!s) {
+    modalDetailSiswa.close();
+    activeDetailSiswaId = null;
+    return;
+  }
+  const studentTrx = state.transaksi.filter((t) => t.id_siswa === s.id);
+  const totalSetor = studentTrx
+    .filter((t) => t.jenis === "setor")
+    .reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
+  const totalTarik = studentTrx
+    .filter((t) => t.jenis === "tarik")
+    .reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
+  const isLinked = s.id_ortu && s.id_ortu !== UNLINKED_ORTU_ID;
+
+  document.getElementById("detail-siswa-nama").textContent = s.nama || "-";
+  document.getElementById("detail-siswa-meta").textContent =
+    `NIS ${s.nis || "-"} • Kelas ${s.kelas || "-"} • ` +
+    `${isLinked ? "Ortu Tertaut" : "Ortu Belum Tertaut"}` +
+    (s.no_hp_ortu ? ` • WA: ${s.no_hp_ortu}` : "");
+  document.getElementById("detail-siswa-saldo").textContent = formatRupiah(s.saldo);
+  document.getElementById("detail-siswa-setor").textContent = formatRupiah(totalSetor);
+  document.getElementById("detail-siswa-tarik").textContent = formatRupiah(totalTarik);
+
+  detailSiswaTrxBody.replaceChildren();
+  if (!studentTrx.length) {
+    detailSiswaTrxBody.appendChild(emptyRow(5, "Belum ada riwayat transaksi untuk siswa ini."));
+  } else {
+    studentTrx.forEach((t) => {
+      const tr = document.createElement("tr");
+      tr.appendChild(tdText(formatDate(t.tanggal || t.createdAt)));
+      const isSetor = t.jenis === "setor";
+      const badgeTd = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = `badge ${isSetor ? "badge-income" : "badge-expense"}`;
+      badge.textContent = isSetor ? "Setor" : "Tarik";
+      badgeTd.appendChild(badge);
+      tr.appendChild(badgeTd);
+
+      tr.appendChild(
+        tdText(`${isSetor ? "+" : "-"} ${formatRupiah(t.nominal)}`, isSetor ? "amount-income" : "amount-expense")
+      );
+      tr.appendChild(tdText(t.keterangan || "-"));
+
+      const actTd = document.createElement("td");
+      const acts = document.createElement("div");
+      acts.className = "row-actions";
+
+      const btnBukti = document.createElement("button");
+      btnBukti.type = "button";
+      btnBukti.className = "btn btn-ghost btn-sm";
+      btnBukti.textContent = "Bukti / WA";
+      btnBukti.addEventListener("click", () => openBuktiTransaksiModal(buildReceiptFromTransaksi(t)));
+
+      const btnEdit = document.createElement("button");
+      btnEdit.type = "button";
+      btnEdit.className = "btn btn-outline btn-sm";
+      btnEdit.textContent = "Koreksi";
+      btnEdit.addEventListener("click", () => openKoreksiTransaksiModal(t));
+
+      acts.append(btnBukti, btnEdit);
+      actTd.appendChild(acts);
+      tr.appendChild(actTd);
+      detailSiswaTrxBody.appendChild(tr);
+    });
+  }
+}
+
+function openDetailSiswaModal(siswaId) {
+  activeDetailSiswaId = siswaId;
+  renderDetailSiswaModal(siswaId);
+  modalDetailSiswa.showModal();
+}
+
+document.getElementById("btn-detail-siswa-edit").addEventListener("click", () => {
+  const s = state.siswa.find((item) => item.id === activeDetailSiswaId);
+  if (!s) return;
+  modalDetailSiswa.close();
+  openSiswaModal(s);
+});
+
+document.getElementById("btn-detail-siswa-trx").addEventListener("click", () => {
+  const id = activeDetailSiswaId;
+  if (!id) return;
+  modalDetailSiswa.close();
+  openTransaksiModal(id);
+});
+
+document.getElementById("btn-detail-siswa-wa").addEventListener("click", () => {
+  const s = state.siswa.find((item) => item.id === activeDetailSiswaId);
+  if (!s) return;
+  const studentTrx = state.transaksi.filter((t) => t.id_siswa === s.id);
+  const totalSetor = studentTrx
+    .filter((t) => t.jenis === "setor")
+    .reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
+  const totalTarik = studentTrx
+    .filter((t) => t.jenis === "tarik")
+    .reduce((acc, t) => acc + (Number(t.nominal) || 0), 0);
+  const msg = buildWhatsAppSummaryMessage(s, totalSetor, totalTarik, studentTrx[0] || null);
+  window.open(buildWhatsAppUrl(s.no_hp_ortu || "", msg), "_blank", "noopener,noreferrer");
+});
+
+document.getElementById("btn-close-detail-siswa").addEventListener("click", () => {
+  activeDetailSiswaId = null;
+  modalDetailSiswa.close();
+});

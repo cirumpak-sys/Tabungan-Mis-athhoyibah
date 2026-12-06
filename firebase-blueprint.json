@@ -60,6 +60,10 @@
           "type": "string",
           "description": "UID akun orang tua di koleksi users."
         },
+        "no_hp_ortu": {
+          "type": "string",
+          "description": "Nomor WhatsApp orang tua (opsional) untuk pengiriman bukti transaksi via wa.me."
+        },
         "saldo": {
           "type": "integer",
           "description": "Saldo tabungan siswa dalam Rupiah (>= 0)."

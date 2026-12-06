@@ -33,6 +33,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,11 +51,14 @@ import com.example.data.model.AppUser
 import com.example.data.model.JenisTransaksi
 import com.example.data.model.Siswa
 import com.example.data.model.Transaksi
+import com.example.data.model.TransaksiReceipt
 import com.example.data.model.UiState
+import com.example.ui.components.BuktiTransaksiDialog
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.HeroBalanceCard
 import com.example.ui.components.ProfileHeaderBar
 import com.example.ui.components.TransaksiItemCard
+import com.example.ui.components.buildReceiptFromTransaksi
 import kotlinx.coroutines.launch
 
 @Composable
@@ -69,15 +73,36 @@ fun OrtuDashboardScreen(
     val scope = rememberCoroutineScope()
 
     var selectedChildId by remember { mutableStateOf<String?>(null) }
+    var jenisFilter by remember { mutableStateOf<JenisTransaksi?>(null) }
+    var activeReceipt by remember { mutableStateOf<TransaksiReceipt?>(null) }
 
     val children = (siswaState as? UiState.Success)?.data.orEmpty()
     val allTransactions = (transaksiState as? UiState.Success)?.data.orEmpty()
+    val childrenMap = remember(children) { children.associateBy { it.id } }
 
     val activeChild = children.firstOrNull { it.id == selectedChildId } ?: children.firstOrNull()
-    val filteredTransactions = if (activeChild != null && children.size > 1) {
-        allTransactions.filter { it.id_siswa == activeChild.id }
-    } else {
-        allTransactions
+    val childTransactions = remember(allTransactions, activeChild, children.size) {
+        if (activeChild != null && children.size > 1) {
+            allTransactions.filter { it.id_siswa == activeChild.id }
+        } else {
+            allTransactions
+        }
+    }
+    val filteredTransactions = remember(childTransactions, jenisFilter) {
+        val jf = jenisFilter
+        if (jf == null) childTransactions
+        else childTransactions.filter { it.jenisEnum == jf }
+    }
+
+    activeReceipt?.let { receipt ->
+        BuktiTransaksiDialog(
+            receipt = receipt,
+            canSendWhatsApp = false,
+            onCopyMessage = { msg ->
+                scope.launch { snackbarHostState.showSnackbar(msg) }
+            },
+            onDismiss = { activeReceipt = null }
+        )
     }
 
     Scaffold(
@@ -226,10 +251,10 @@ fun OrtuDashboardScreen(
                             }
 
                             val displayedChild = activeChild!!
-                            val totalSetor = filteredTransactions
+                            val totalSetor = childTransactions
                                 .filter { it.jenisEnum == JenisTransaksi.SETOR }
                                 .sumOf { it.nominal }
-                            val totalTarik = filteredTransactions
+                            val totalTarik = childTransactions
                                 .filter { it.jenisEnum == JenisTransaksi.TARIK }
                                 .sumOf { it.nominal }
 
@@ -251,6 +276,31 @@ fun OrtuDashboardScreen(
                                 )
                             }
 
+                            if (childTransactions.isNotEmpty()) {
+                                item {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                        FilterChip(
+                                            selected = jenisFilter == null,
+                                            onClick = { jenisFilter = null },
+                                            label = { Text("Semua") },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        )
+                                        FilterChip(
+                                            selected = jenisFilter == JenisTransaksi.SETOR,
+                                            onClick = { jenisFilter = JenisTransaksi.SETOR },
+                                            label = { Text("Setor") },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        )
+                                        FilterChip(
+                                            selected = jenisFilter == JenisTransaksi.TARIK,
+                                            onClick = { jenisFilter = JenisTransaksi.TARIK },
+                                            label = { Text("Tarik") },
+                                            modifier = Modifier.minimumInteractiveComponentSize()
+                                        )
+                                    }
+                                }
+                            }
+
                             when (transaksiState) {
                                 is UiState.Loading -> item {
                                     Box(
@@ -268,18 +318,32 @@ fun OrtuDashboardScreen(
                                     )
                                 }
                                 is UiState.Success -> {
-                                    if (filteredTransactions.isEmpty()) {
+                                    if (childTransactions.isEmpty()) {
                                         item {
                                             EmptyStateCard(
                                                 title = "Belum Ada Transaksi",
                                                 message = "Riwayat setoran dan penarikan tabungan ${displayedChild.nama} akan muncul di sini."
                                             )
                                         }
+                                    } else if (filteredTransactions.isEmpty()) {
+                                        item {
+                                            EmptyStateCard(
+                                                title = "Tidak Ada Transaksi",
+                                                message = "Belum ada transaksi ${jenisFilter?.displayLabel ?: ""} untuk ${displayedChild.nama}."
+                                            )
+                                        }
                                     } else {
                                         items(filteredTransactions, key = { it.id }) { trx ->
                                             TransaksiItemCard(
                                                 transaksi = trx,
-                                                showStudentName = false
+                                                showStudentName = false,
+                                                onReceiptClick = {
+                                                    activeReceipt = buildReceiptFromTransaksi(
+                                                        trx,
+                                                        childrenMap[trx.id_siswa] ?: displayedChild
+                                                    )
+                                                },
+                                                receiptLabel = "Lihat Bukti"
                                             )
                                         }
                                     }

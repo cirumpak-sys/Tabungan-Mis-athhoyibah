@@ -609,6 +609,113 @@ dialog.modal.modal-lg {
   white-space: nowrap;
 }
 
+.checkbox-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  white-space: nowrap;
+}
+
+.receipt-banner {
+  border-radius: 14px;
+  padding: 14px 16px;
+}
+
+.receipt-banner.income {
+  background: var(--income-soft);
+  color: var(--income);
+}
+
+.receipt-banner.expense {
+  background: var(--expense-soft);
+  color: var(--expense);
+}
+
+.receipt-banner-label {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.receipt-banner-amount {
+  font-size: 24px;
+  font-weight: 800;
+  margin-top: 2px;
+}
+
+.receipt-details {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.receipt-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.receipt-row-label {
+  color: var(--muted);
+}
+
+.receipt-row-val {
+  font-weight: 600;
+  text-align: right;
+}
+
+.receipt-balance-row {
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+  margin-top: 4px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 800;
+}
+
+.receipt-balance-val {
+  color: var(--income);
+  font-size: 16px;
+}
+
+.ledger-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+}
+
+.ledger-stat {
+  background: var(--surface-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+
+.ledger-stat-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.ledger-stat-val {
+  font-size: 16px;
+  font-weight: 800;
+  margin-top: 2px;
+}
+
 @media (max-width: 860px) {
   .app-shell {
     grid-template-columns: 1fr;
