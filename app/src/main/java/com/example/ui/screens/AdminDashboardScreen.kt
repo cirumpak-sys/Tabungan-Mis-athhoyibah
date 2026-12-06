@@ -111,6 +111,8 @@ fun AdminDashboardScreen(
     onSaveUserRole: (uid: String, nama: String, role: UserRole, kelas: String, email: String?, onSuccess: () -> Unit) -> Unit,
     onDeleteUser: (uid: String) -> Unit,
     onCatatTransaksi: (siswa: Siswa, nominal: Long, jenis: JenisTransaksi, tanggalMillis: Long, keterangan: String, onSuccess: () -> Unit) -> Unit,
+    onKoreksiTransaksi: (transaksiId: String, newNominal: Long, newJenis: JenisTransaksi, newTanggalMillis: Long, newKeterangan: String, onSuccess: () -> Unit) -> Unit,
+    onDeleteTransaksi: (transaksiId: String, onSuccess: () -> Unit) -> Unit,
     onSignOut: () -> Unit,
 ) {
     var selectedTab by remember { mutableStateOf(AdminTab.RINGKASAN) }
@@ -125,6 +127,8 @@ fun AdminDashboardScreen(
     var showAddGuruDialog by remember { mutableStateOf(false) }
     var pendingDeleteSiswa by remember { mutableStateOf<Siswa?>(null) }
     var pendingDeleteUser by remember { mutableStateOf<AppUser?>(null) }
+    var editingTransaksi by remember { mutableStateOf<Transaksi?>(null) }
+    var pendingDeleteTransaksi by remember { mutableStateOf<Transaksi?>(null) }
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -175,6 +179,7 @@ fun AdminDashboardScreen(
     if (showAddSiswaDialog || editingSiswa != null) {
         AddEditSiswaDialog(
             initialSiswa = editingSiswa,
+            existingSiswaList = siswaList,
             ortuCandidates = usersList.filter { it.userRole == UserRole.ORTU },
             isSubmitting = feedback.isSubmitting,
             onDismiss = {
@@ -195,7 +200,11 @@ fun AdminDashboardScreen(
     }
 
     if (showImportSiswaDialog) {
+        val existingNisSet = remember(siswaList) {
+            siswaList.map { it.nis.trim() }.filter { it.isNotEmpty() }.toSet()
+        }
         ImportSiswaDialog(
+            existingNis = existingNisSet,
             isSubmitting = feedback.isSubmitting,
             onDismiss = { showImportSiswaDialog = false },
             onConfirmImport = { rows ->
@@ -286,6 +295,48 @@ fun AdminDashboardScreen(
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteUser = null }) { Text("Batal") }
+            }
+        )
+    }
+
+    editingTransaksi?.let { target ->
+        KoreksiTransaksiDialog(
+            transaksi = target,
+            isSubmitting = feedback.isSubmitting,
+            onDismiss = { editingTransaksi = null },
+            onConfirm = { trxId, newNominal, newJenis, newTanggalMillis, newKet ->
+                onKoreksiTransaksi(trxId, newNominal, newJenis, newTanggalMillis, newKet) {
+                    editingTransaksi = null
+                }
+            }
+        )
+    }
+
+    pendingDeleteTransaksi?.let { target ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteTransaksi = null },
+            title = { Text("Batalkan Transaksi?") },
+            text = {
+                Text(
+                    "Transaksi ${target.jenisEnum.displayLabel} sebesar ${formatRupiah(target.nominal)} milik ${target.nama_siswa} akan dihapus dan saldo siswa otomatis disesuaikan.",
+                    style = MaterialTheme.typography.bodyLarge
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !feedback.isSubmitting,
+                    onClick = {
+                        onDeleteTransaksi(target.id) {
+                            pendingDeleteTransaksi = null
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Batalkan Transaksi")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteTransaksi = null }) { Text("Tutup") }
             }
         )
     }
@@ -486,7 +537,11 @@ fun AdminDashboardScreen(
                                             }
                                         } else {
                                             items(ringkasanTransaksiList, key = { it.id }) { trx ->
-                                                TransaksiItemCard(transaksi = trx)
+                                                TransaksiItemCard(
+                                                    transaksi = trx,
+                                                    onEditClick = { editingTransaksi = trx },
+                                                    onDeleteClick = { pendingDeleteTransaksi = trx }
+                                                )
                                             }
                                         }
                                     }

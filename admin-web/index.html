@@ -142,6 +142,7 @@
                   <th>Nominal</th>
                   <th>Keterangan</th>
                   <th>Pencatat</th>
+                  <th>Aksi</th>
                 </tr>
               </thead>
               <tbody id="recent-transaksi-body"></tbody>
@@ -253,6 +254,7 @@
                   <th>Nominal</th>
                   <th>Keterangan</th>
                   <th>Pencatat</th>
+                  <th>Aksi</th>
                 </tr>
               </thead>
               <tbody id="transaksi-table-body"></tbody>
@@ -520,6 +522,41 @@
       <div class="modal-actions">
         <button id="btn-cancel-pdf-report" class="btn btn-outline" type="button">Batal</button>
         <button id="btn-submit-pdf-report" class="btn btn-primary" type="submit">Unduh PDF</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- MODAL: KOREKSI TRANSAKSI -->
+  <dialog id="modal-koreksi-transaksi" class="modal">
+    <form id="form-koreksi-transaksi" method="dialog" class="modal-card">
+      <h3>Koreksi Transaksi</h3>
+      <input type="hidden" id="koreksi-trx-id" />
+      <div id="koreksi-trx-meta" class="info-box"></div>
+
+      <label class="field">
+        <span>Jenis Transaksi</span>
+        <select id="koreksi-trx-jenis" class="input" required>
+          <option value="setor">Setor (Pemasukan — Hijau)</option>
+          <option value="tarik">Tarik (Pengeluaran — Merah)</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Nominal (Rp)</span>
+        <input id="koreksi-trx-nominal" class="input" type="number" min="1" max="100000000" required />
+      </label>
+      <label class="field">
+        <span>Tanggal Transaksi</span>
+        <input id="koreksi-trx-tanggal" class="input" type="date" required />
+      </label>
+      <label class="field">
+        <span>Keterangan</span>
+        <input id="koreksi-trx-keterangan" class="input" type="text" maxlength="200" />
+      </label>
+
+      <div id="koreksi-trx-error" class="alert alert-error hidden"></div>
+      <div class="modal-actions">
+        <button id="btn-cancel-koreksi-trx" class="btn btn-outline" type="button">Batal</button>
+        <button id="btn-submit-koreksi-trx" class="btn btn-primary" type="submit">Simpan Koreksi</button>
       </div>
     </form>
   </dialog>

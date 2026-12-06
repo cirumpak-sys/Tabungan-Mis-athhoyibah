@@ -18,13 +18,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,9 +40,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,13 +58,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.TabunganRepository
 import com.example.data.model.AppUser
+import com.example.data.model.JenisTransaksi
 import com.example.data.model.Siswa
+import com.example.data.model.Transaksi
 import com.example.ui.TabunganViewModel
 import com.example.ui.components.formatRupiah
+import com.example.ui.components.formatTanggalMillis
+import com.example.ui.theme.LocalSemanticFinanceColors
 
 @Composable
 fun AddEditSiswaDialog(
     initialSiswa: Siswa?,
+    existingSiswaList: List<Siswa> = emptyList(),
     ortuCandidates: List<AppUser>,
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
@@ -179,19 +193,24 @@ fun AddEditSiswaDialog(
             Button(
                 enabled = !isSubmitting,
                 onClick = {
+                    val cleanNis = nis.trim()
                     val cleanOrtu = idOrtu.trim().ifBlank { TabunganRepository.UNLINKED_ORTU_ID }
                     val saldo = saldoAwalText.toLongOrNull() ?: 0L
+                    val duplicate = existingSiswaList.firstOrNull {
+                        it.nis.trim() == cleanNis && it.id != initialSiswa?.id
+                    }
                     when {
-                        nis.isBlank() -> errorMsg = "NIS wajib diisi."
+                        cleanNis.isEmpty() -> errorMsg = "NIS wajib diisi."
+                        duplicate != null -> errorMsg = "NIS \"$cleanNis\" sudah terdaftar untuk ${duplicate.nama}."
                         nama.isBlank() -> errorMsg = "Nama siswa wajib diisi."
                         kelas.isBlank() -> errorMsg = "Kelas wajib diisi."
                         !cleanOrtu.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$")) ->
                             errorMsg = "Format UID Orang Tua tidak valid."
                         else -> {
                             if (initialSiswa != null) {
-                                onConfirmEdit(initialSiswa.id, nis, nama, kelas, cleanOrtu)
+                                onConfirmEdit(initialSiswa.id, cleanNis, nama, kelas, cleanOrtu)
                             } else {
-                                onConfirmAdd(nis, nama, kelas, cleanOrtu, saldo)
+                                onConfirmAdd(cleanNis, nama, kelas, cleanOrtu, saldo)
                             }
                         }
                     }
@@ -209,6 +228,7 @@ fun AddEditSiswaDialog(
 
 @Composable
 fun ImportSiswaDialog(
+    existingNis: Set<String> = emptySet(),
     isSubmitting: Boolean,
     onDismiss: () -> Unit,
     onConfirmImport: (List<TabunganRepository.SiswaImportRow>) -> Unit,
@@ -239,11 +259,11 @@ fun ImportSiswaDialog(
         }
     }
 
-    val (parsedRows, parseErrors) = remember(csvText) {
+    val (parsedRows, parseErrors) = remember(csvText, existingNis) {
         if (csvText.isBlank()) {
             emptyList<TabunganRepository.SiswaImportRow>() to emptyList()
         } else {
-            TabunganViewModel.parseSiswaCsv(csvText.removePrefix("\uFEFF"))
+            TabunganViewModel.parseSiswaCsv(csvText.removePrefix("\uFEFF"), existingNis)
         }
     }
 
@@ -606,6 +626,154 @@ fun NaikKelasDialog(
                 modifier = Modifier.testTag("confirm_naik_kelas_button")
             ) {
                 Text("Proses (${selectedIds.size})")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Batal") }
+        }
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun KoreksiTransaksiDialog(
+    transaksi: Transaksi,
+    isSubmitting: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (transaksiId: String, newNominal: Long, newJenis: JenisTransaksi, newTanggalMillis: Long, newKeterangan: String) -> Unit,
+) {
+    val semanticColors = LocalSemanticFinanceColors.current
+    var jenis by remember(transaksi) { mutableStateOf(transaksi.jenisEnum) }
+    var nominalText by remember(transaksi) { mutableStateOf(transaksi.nominal.toString()) }
+    var keterangan by remember(transaksi) { mutableStateOf(transaksi.keterangan) }
+    var tanggalMillis by remember(transaksi) {
+        mutableLongStateOf((transaksi.tanggal ?: transaksi.createdAt)?.toDate()?.time ?: System.currentTimeMillis())
+    }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = tanggalMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { tanggalMillis = it }
+                        showDatePicker = false
+                    }
+                ) { Text("Pilih") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Batal") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Koreksi Transaksi", style = MaterialTheme.typography.titleLarge) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "${transaksi.nama_siswa} • Kelas ${transaksi.kelas}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Saldo siswa akan otomatis disesuaikan dengan perubahan nominal atau jenis transaksi.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChip(
+                        selected = jenis == JenisTransaksi.SETOR,
+                        onClick = { jenis = JenisTransaksi.SETOR; errorMsg = null },
+                        label = { Text("Setor") },
+                        leadingIcon = if (jenis == JenisTransaksi.SETOR) {
+                            { Icon(Icons.Default.Check, contentDescription = null) }
+                        } else null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = semanticColors.incomeContainer,
+                            selectedLabelColor = semanticColors.onIncomeContainer
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChip(
+                        selected = jenis == JenisTransaksi.TARIK,
+                        onClick = { jenis = JenisTransaksi.TARIK; errorMsg = null },
+                        label = { Text("Tarik") },
+                        leadingIcon = if (jenis == JenisTransaksi.TARIK) {
+                            { Icon(Icons.Default.Check, contentDescription = null) }
+                        } else null,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = semanticColors.expenseContainer,
+                            selectedLabelColor = semanticColors.onExpenseContainer
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = nominalText,
+                    onValueChange = { nominalText = it.filter(Char::isDigit); errorMsg = null },
+                    label = { Text("Nominal (Rp)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("input_koreksi_nominal")
+                )
+
+                OutlinedButton(
+                    onClick = { showDatePicker = true },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.CalendarMonth, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Tanggal: ${formatTanggalMillis(tanggalMillis)}")
+                }
+
+                OutlinedTextField(
+                    value = keterangan,
+                    onValueChange = { if (it.length <= 200) keterangan = it },
+                    label = { Text("Keterangan") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                if (errorMsg != null) {
+                    Text(
+                        text = errorMsg.orEmpty(),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !isSubmitting,
+                onClick = {
+                    val nominalVal = nominalText.toLongOrNull() ?: 0L
+                    when {
+                        nominalVal <= 0L -> errorMsg = "Nominal harus lebih dari Rp 0."
+                        nominalVal > 100_000_000L -> errorMsg = "Nominal maksimal Rp 100.000.000."
+                        else -> onConfirm(transaksi.id, nominalVal, jenis, tanggalMillis, keterangan)
+                    }
+                },
+                modifier = Modifier.testTag("confirm_koreksi_transaksi_button")
+            ) {
+                Text("Simpan Koreksi")
             }
         },
         dismissButton = {

@@ -14,13 +14,16 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocs,
   getFirestore,
   onSnapshot,
+  query,
   runTransaction,
   serverTimestamp,
   setDoc,
   Timestamp,
   updateDoc,
+  where,
   writeBatch,
 } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 
@@ -367,6 +370,26 @@ function buildTransaksiRow(t) {
   );
   tr.appendChild(tdText(t.keterangan || "-"));
   tr.appendChild(tdText(t.nama_guru || "-"));
+
+  const actionTd = document.createElement("td");
+  const actions = document.createElement("div");
+  actions.className = "row-actions";
+
+  const btnEdit = document.createElement("button");
+  btnEdit.type = "button";
+  btnEdit.className = "btn btn-outline btn-sm";
+  btnEdit.textContent = "Koreksi";
+  btnEdit.addEventListener("click", () => openKoreksiTransaksiModal(t));
+
+  const btnCancel = document.createElement("button");
+  btnCancel.type = "button";
+  btnCancel.className = "btn btn-danger btn-sm";
+  btnCancel.textContent = "Batalkan";
+  btnCancel.addEventListener("click", () => cancelTransaksiRecord(t));
+
+  actions.append(btnEdit, btnCancel);
+  actionTd.appendChild(actions);
+  tr.appendChild(actionTd);
   return tr;
 }
 
@@ -385,7 +408,7 @@ function renderRecentTransaksi() {
   if (!top.length) {
     tbody.appendChild(
       emptyRow(
-        7,
+        8,
         kelasFilter
           ? `Belum ada transaksi tercatat di Kelas ${kelasFilter}.`
           : "Belum ada transaksi tercatat."
@@ -645,7 +668,7 @@ function renderTransaksiTable() {
   });
 
   if (!filtered.length) {
-    tbody.appendChild(emptyRow(7, "Tidak ada transaksi yang cocok."));
+    tbody.appendChild(emptyRow(8, "Tidak ada transaksi yang cocok."));
     return;
   }
   filtered.forEach((t) => tbody.appendChild(buildTransaksiRow(t)));
@@ -731,6 +754,15 @@ document.getElementById("form-siswa").addEventListener("submit", async (e) => {
   }
 
   try {
+    const dupQuery = query(collection(db, "siswa"), where("nis", "==", nis));
+    const dupSnap = await getDocs(dupQuery);
+    const collision = dupSnap.docs.find((d) => d.id !== docId);
+    if (collision) {
+      siswaFormError.textContent = `NIS "${nis}" sudah terdaftar untuk ${collision.data().nama || "siswa lain"}.`;
+      siswaFormError.classList.remove("hidden");
+      return;
+    }
+
     if (docId) {
       await updateDoc(doc(db, "siswa", docId), {
         nis,
@@ -739,7 +771,30 @@ document.getElementById("form-siswa").addEventListener("submit", async (e) => {
         id_ortu: idOrtu,
         updatedAt: serverTimestamp(),
       });
-      showToast("Data siswa berhasil diperbarui.");
+
+      const trxSnap = await getDocs(query(collection(db, "transaksi"), where("id_siswa", "==", docId)));
+      const docsToSync = trxSnap.docs.filter((d) => {
+        const data = d.data();
+        return data.id_ortu !== idOrtu || data.nama_siswa !== nama;
+      });
+
+      for (let i = 0; i < docsToSync.length; i += MAX_BATCH_SIZE) {
+        const chunk = docsToSync.slice(i, i + MAX_BATCH_SIZE);
+        const batch = writeBatch(db);
+        chunk.forEach((trxDoc) => {
+          batch.update(trxDoc.ref, {
+            id_ortu: idOrtu,
+            nama_siswa: nama,
+          });
+        });
+        await batch.commit();
+      }
+
+      showToast(
+        docsToSync.length > 0
+          ? `Data siswa diperbarui (${docsToSync.length} riwayat transaksi ikut disinkronkan).`
+          : "Data siswa berhasil diperbarui."
+      );
     } else {
       const ref = doc(collection(db, "siswa"));
       await setDoc(ref, {
@@ -1052,6 +1107,8 @@ function parseSiswaCsv(rawText) {
 
   const rows = [];
   const errors = [];
+  const existingNis = new Set(state.siswa.map((s) => (s.nis || "").trim()).filter(Boolean));
+  const seenInCsv = new Set();
 
   lines.forEach((line, index) => {
     const cols = splitCsvLine(line, delimiter);
@@ -1070,6 +1127,10 @@ function parseSiswaCsv(rawText) {
 
     if (!nis || nis.length > 30) {
       errors.push(`Baris ${index + 1}: NIS wajib 1-30 karakter.`);
+    } else if (existingNis.has(nis)) {
+      errors.push(`Baris ${index + 1}: NIS ${nis} sudah terdaftar di sistem (dilewati).`);
+    } else if (seenInCsv.has(nis)) {
+      errors.push(`Baris ${index + 1}: NIS ${nis} duplikat di dalam CSV (dilewati).`);
     } else if (!nama || nama.length > 80) {
       errors.push(`Baris ${index + 1}: Nama siswa wajib 1-80 karakter.`);
     } else if (!kelas || kelas.length > 20) {
@@ -1079,6 +1140,7 @@ function parseSiswaCsv(rawText) {
     } else if (!Number.isFinite(saldo) || saldo < 0 || saldo > 1000000000) {
       errors.push(`Baris ${index + 1}: Saldo tidak valid.`);
     } else {
+      seenInCsv.add(nis);
       rows.push({ nis, nama, kelas, id_ortu: idOrtu, saldo });
     }
   });
@@ -1165,6 +1227,15 @@ document.getElementById("form-import-siswa").addEventListener("submit", async (e
   btnSubmitImportSiswa.disabled = true;
 
   try {
+    const existingSnap = await getDocs(collection(db, "siswa"));
+    const existingNis = new Set(
+      existingSnap.docs.map((d) => (d.data().nis || "").trim()).filter(Boolean)
+    );
+    const collision = parsedImportRows.find((r) => existingNis.has(r.nis));
+    if (collision) {
+      throw new Error(`NIS "${collision.nis}" (${collision.nama}) sudah terdaftar di database.`);
+    }
+
     for (let i = 0; i < parsedImportRows.length; i += MAX_BATCH_SIZE) {
       const chunk = parsedImportRows.slice(i, i + MAX_BATCH_SIZE);
       const batch = writeBatch(db);
@@ -1835,3 +1906,144 @@ document.getElementById("form-pdf-report").addEventListener("submit", (e) => {
     pdfFormError.classList.remove("hidden");
   }
 });
+
+// Koreksi & Batalkan Transaksi
+const modalKoreksiTrx = document.getElementById("modal-koreksi-transaksi");
+const koreksiTrxMeta = document.getElementById("koreksi-trx-meta");
+const koreksiTrxError = document.getElementById("koreksi-trx-error");
+
+function openKoreksiTransaksiModal(trx) {
+  koreksiTrxError.classList.add("hidden");
+  document.getElementById("koreksi-trx-id").value = trx.id;
+  koreksiTrxMeta.textContent = `${trx.nama_siswa || "-"} (Kelas ${trx.kelas || "-"}) — Saldo siswa akan otomatis disesuaikan.`;
+  document.getElementById("koreksi-trx-jenis").value = trx.jenis || "setor";
+  document.getElementById("koreksi-trx-nominal").value = Number(trx.nominal) || "";
+  const dt = (trx.tanggal || trx.createdAt)?.toDate?.() || new Date();
+  document.getElementById("koreksi-trx-tanggal").value = formatInputDate(dt);
+  document.getElementById("koreksi-trx-keterangan").value = trx.keterangan || "";
+  modalKoreksiTrx.showModal();
+}
+
+document.getElementById("btn-cancel-koreksi-trx").addEventListener("click", () => {
+  modalKoreksiTrx.close();
+});
+
+document.getElementById("form-koreksi-transaksi").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  koreksiTrxError.classList.add("hidden");
+
+  const trxId = document.getElementById("koreksi-trx-id").value.trim();
+  const newJenis = document.getElementById("koreksi-trx-jenis").value;
+  const newNominal = Number.parseInt(document.getElementById("koreksi-trx-nominal").value || "0", 10);
+  const tanggalVal = document.getElementById("koreksi-trx-tanggal").value;
+  const newKeterangan = document.getElementById("koreksi-trx-keterangan").value.trim().slice(0, 200);
+
+  if (!trxId || !Number.isFinite(newNominal) || newNominal <= 0 || newNominal > 100000000) {
+    koreksiTrxError.textContent = "Nominal harus antara Rp 1 hingga Rp 100.000.000.";
+    koreksiTrxError.classList.remove("hidden");
+    return;
+  }
+
+  const tanggalDate = tanggalVal ? new Date(`${tanggalVal}T09:00:00`) : new Date();
+  const trxRef = doc(db, "transaksi", trxId);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const trxSnap = await tx.get(trxRef);
+      if (!trxSnap.exists()) throw new Error("Data transaksi tidak ditemukan.");
+
+      const trxData = trxSnap.data();
+      const oldNominal = Number(trxData.nominal) || 0;
+      const oldJenis = trxData.jenis === "tarik" ? "tarik" : "setor";
+      const siswaId = trxData.id_siswa;
+
+      if (siswaId && ID_REGEX.test(siswaId)) {
+        const siswaRef = doc(db, "siswa", siswaId);
+        const siswaSnap = await tx.get(siswaRef);
+        if (siswaSnap.exists()) {
+          const currentSaldo = Number(siswaSnap.data().saldo) || 0;
+          const oldDelta = oldJenis === "setor" ? -oldNominal : oldNominal;
+          const newDelta = newJenis === "setor" ? newNominal : -newNominal;
+          const adjustedSaldo = currentSaldo + oldDelta + newDelta;
+
+          if (adjustedSaldo < 0) {
+            throw new Error("Koreksi ditolak karena saldo siswa akan menjadi negatif.");
+          }
+          if (adjustedSaldo > 1000000000) {
+            throw new Error("Saldo siswa melebihi batas maksimal.");
+          }
+          tx.update(siswaRef, {
+            saldo: adjustedSaldo,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      tx.update(trxRef, {
+        jenis: newJenis,
+        nominal: newNominal,
+        tanggal: Timestamp.fromDate(tanggalDate),
+        keterangan: newKeterangan,
+      });
+    });
+
+    showToast("Transaksi berhasil dikoreksi dan saldo disesuaikan.");
+    modalKoreksiTrx.close();
+  } catch (err) {
+    koreksiTrxError.textContent = err?.message || "Gagal mengoreksi transaksi.";
+    koreksiTrxError.classList.remove("hidden");
+  }
+});
+
+async function cancelTransaksiRecord(trx) {
+  const label = trx.jenis === "tarik" ? "Penarikan" : "Setoran";
+  if (
+    !confirm(
+      `Batalkan transaksi ${label} ${formatRupiah(trx.nominal)} milik "${trx.nama_siswa}"?\nSaldo siswa akan otomatis disesuaikan kembali.`
+    )
+  ) {
+    return;
+  }
+
+  const trxRef = doc(db, "transaksi", trx.id);
+  try {
+    await runTransaction(db, async (tx) => {
+      const trxSnap = await tx.get(trxRef);
+      if (!trxSnap.exists()) return;
+
+      const trxData = trxSnap.data();
+      const oldNominal = Number(trxData.nominal) || 0;
+      const oldJenis = trxData.jenis === "tarik" ? "tarik" : "setor";
+      const siswaId = trxData.id_siswa;
+
+      if (siswaId && ID_REGEX.test(siswaId)) {
+        const siswaRef = doc(db, "siswa", siswaId);
+        const siswaSnap = await tx.get(siswaRef);
+        if (siswaSnap.exists()) {
+          const currentSaldo = Number(siswaSnap.data().saldo) || 0;
+          const revertDelta = oldJenis === "setor" ? -oldNominal : oldNominal;
+          const adjustedSaldo = currentSaldo + revertDelta;
+
+          if (adjustedSaldo < 0) {
+            throw new Error(
+              `Tidak dapat membatalkan setoran karena saldo siswa (${formatRupiah(currentSaldo)}) sudah lebih kecil dari nominal transaksi.`
+            );
+          }
+          if (adjustedSaldo > 1000000000) {
+            throw new Error("Saldo siswa melebihi batas maksimal.");
+          }
+          tx.update(siswaRef, {
+            saldo: adjustedSaldo,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      }
+
+      tx.delete(trxRef);
+    });
+
+    showToast("Transaksi dibatalkan dan saldo siswa disesuaikan.");
+  } catch (err) {
+    showToast(`Gagal membatalkan transaksi: ${err?.message || err}`);
+  }
+}

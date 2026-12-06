@@ -167,6 +167,8 @@ private fun AuthenticatedTabunganContent(currentUserId: String) {
                                 onSuccess = onSuccess
                             )
                         },
+                        onKoreksiTransaksi = viewModel::koreksiTransaksi,
+                        onDeleteTransaksi = viewModel::deleteTransaksi,
                         onSignOut = performSignOut
                     )
 

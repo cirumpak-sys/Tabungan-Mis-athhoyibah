@@ -277,10 +277,15 @@ class TabunganViewModel(
         viewModelScope.launch {
             _feedback.value = ActionFeedback(isSubmitting = true)
             repository.updateSiswa(siswaId, nis, nama, kelas, idOrtu)
-                .onSuccess {
+                .onSuccess { syncedCount ->
+                    val msg = if (syncedCount > 0) {
+                        "Data siswa diperbarui ($syncedCount riwayat transaksi ikut disinkronkan)."
+                    } else {
+                        "Data siswa berhasil diperbarui."
+                    }
                     _feedback.value = ActionFeedback(
                         isSubmitting = false,
-                        successMessage = "Data siswa berhasil diperbarui."
+                        successMessage = msg
                     )
                     onSuccess()
                 }
@@ -341,9 +346,13 @@ class TabunganViewModel(
     }
 
     companion object {
-        fun parseSiswaCsv(rawText: String): Pair<List<TabunganRepository.SiswaImportRow>, List<String>> {
+        fun parseSiswaCsv(
+            rawText: String,
+            existingNis: Set<String> = emptySet(),
+        ): Pair<List<TabunganRepository.SiswaImportRow>, List<String>> {
             val rows = mutableListOf<TabunganRepository.SiswaImportRow>()
             val errors = mutableListOf<String>()
+            val seenNis = HashSet<String>()
             val lines = rawText.lineSequence()
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
@@ -371,6 +380,10 @@ class TabunganViewModel(
                 when {
                     nis.isEmpty() || nis.length > 30 ->
                         errors.add("Baris ${index + 1}: NIS wajib 1-30 karakter.")
+                    existingNis.contains(nis) ->
+                        errors.add("Baris ${index + 1}: NIS $nis sudah terdaftar di sistem (dilewati).")
+                    !seenNis.add(nis) ->
+                        errors.add("Baris ${index + 1}: NIS $nis duplikat di dalam CSV (dilewati).")
                     nama.isEmpty() || nama.length > 80 ->
                         errors.add("Baris ${index + 1}: Nama siswa wajib 1-80 karakter.")
                     kelas.isEmpty() || kelas.length > 20 ->
@@ -451,6 +464,62 @@ class TabunganViewModel(
                     _feedback.value = ActionFeedback(
                         isSubmitting = false,
                         errorMessage = err.localizedMessage ?: "Gagal mencatat transaksi."
+                    )
+                }
+        }
+    }
+
+    fun koreksiTransaksi(
+        transaksiId: String,
+        newNominal: Long,
+        newJenis: JenisTransaksi,
+        newTanggalMillis: Long,
+        newKeterangan: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _feedback.value = ActionFeedback(isSubmitting = true)
+            repository.koreksiTransaksi(
+                transaksiId = transaksiId,
+                newNominal = newNominal,
+                newJenis = newJenis,
+                newTanggalMillis = newTanggalMillis,
+                newKeterangan = newKeterangan
+            )
+                .onSuccess {
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        successMessage = "Transaksi berhasil dikoreksi dan saldo disesuaikan."
+                    )
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        errorMessage = err.localizedMessage ?: "Gagal mengoreksi transaksi."
+                    )
+                }
+        }
+    }
+
+    fun deleteTransaksi(
+        transaksiId: String,
+        onSuccess: () -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            _feedback.value = ActionFeedback(isSubmitting = true)
+            repository.deleteTransaksi(transaksiId)
+                .onSuccess {
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        successMessage = "Transaksi dibatalkan dan saldo siswa telah disesuaikan."
+                    )
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    _feedback.value = ActionFeedback(
+                        isSubmitting = false,
+                        errorMessage = err.localizedMessage ?: "Gagal membatalkan transaksi."
                     )
                 }
         }

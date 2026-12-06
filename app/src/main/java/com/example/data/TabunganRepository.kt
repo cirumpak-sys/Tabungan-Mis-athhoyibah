@@ -312,7 +312,7 @@ class TabunganRepository(
         val cleanNis = nis.trim()
         val cleanNama = nama.trim()
         val cleanKelas = kelas.trim().uppercase()
-        val cleanOrtu = idOrtu.trim()
+        val cleanOrtu = idOrtu.trim().ifBlank { UNLINKED_ORTU_ID }
         val docRef = db.collection("siswa").document()
         return try {
             requireUserId()
@@ -323,6 +323,16 @@ class TabunganRepository(
                 "UID Orang Tua (id_ortu) tidak valid."
             }
             require(saldoAwal in 0L..1_000_000_000L) { "Saldo awal harus >= 0." }
+
+            val duplicateSnap = db.collection("siswa")
+                .whereEqualTo("nis", cleanNis)
+                .limit(1)
+                .get()
+                .await()
+            if (!duplicateSnap.isEmpty) {
+                val existingName = duplicateSnap.documents.first().getString("nama").orEmpty()
+                throw IllegalArgumentException("NIS \"$cleanNis\" sudah terdaftar untuk $existingName.")
+            }
 
             val payload = mapOf(
                 "nis" to cleanNis,
@@ -364,7 +374,7 @@ class TabunganRepository(
         nama: String,
         kelas: String,
         idOrtu: String,
-    ): Result<Unit> {
+    ): Result<Int> {
         val cleanNis = nis.trim()
         val cleanNama = nama.trim()
         val cleanKelas = kelas.trim().uppercase()
@@ -378,6 +388,16 @@ class TabunganRepository(
             require(cleanKelas.length in 1..20) { "Kelas harus 1 hingga 20 karakter." }
             require(isValidFirestoreId(cleanOrtu)) { "UID Orang Tua (id_ortu) tidak valid." }
 
+            val duplicateSnap = db.collection("siswa")
+                .whereEqualTo("nis", cleanNis)
+                .get()
+                .await()
+            val collision = duplicateSnap.documents.firstOrNull { it.id != siswaId }
+            if (collision != null) {
+                val otherName = collision.getString("nama").orEmpty()
+                throw IllegalArgumentException("NIS \"$cleanNis\" sudah digunakan oleh $otherName.")
+            }
+
             db.collection("siswa").document(siswaId).update(
                 mapOf(
                     "nis" to cleanNis,
@@ -387,7 +407,30 @@ class TabunganRepository(
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
             ).await()
-            Result.success(Unit)
+
+            val trxSnap = db.collection("transaksi")
+                .whereEqualTo("id_siswa", siswaId)
+                .get()
+                .await()
+            val docsToSync = trxSnap.documents.filter { doc ->
+                doc.getString("id_ortu") != cleanOrtu || doc.getString("nama_siswa") != cleanNama
+            }
+
+            docsToSync.chunked(MAX_BATCH_SIZE).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { trxDoc ->
+                    batch.update(
+                        trxDoc.reference,
+                        mapOf(
+                            "id_ortu" to cleanOrtu,
+                            "nama_siswa" to cleanNama,
+                        )
+                    )
+                }
+                batch.commit().await()
+            }
+
+            Result.success(docsToSync.size)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -400,12 +443,28 @@ class TabunganRepository(
         return try {
             requireUserId()
             require(rows.isNotEmpty()) { "Tidak ada data siswa valid untuk diimpor." }
+
+            val existingNis = db.collection("siswa")
+                .get()
+                .await()
+                .documents
+                .mapNotNull { it.getString("nis")?.trim() }
+                .filter { it.isNotEmpty() }
+                .toHashSet()
+            val seenInBatch = HashSet<String>()
+
             val validated = rows.map { row ->
                 val cleanNis = row.nis.trim()
                 val cleanNama = row.nama.trim()
                 val cleanKelas = row.kelas.trim().uppercase()
                 val cleanOrtu = row.idOrtu.trim().ifBlank { UNLINKED_ORTU_ID }
                 require(cleanNis.length in 1..30) { "NIS tidak valid: ${row.nis}" }
+                require(!existingNis.contains(cleanNis)) {
+                    "NIS \"$cleanNis\" (${row.nama}) sudah terdaftar di sistem."
+                }
+                require(seenInBatch.add(cleanNis)) {
+                    "NIS \"$cleanNis\" duplikat di dalam file CSV."
+                }
                 require(cleanNama.length in 1..80) { "Nama tidak valid: ${row.nama}" }
                 require(cleanKelas.length in 1..20) { "Kelas tidak valid: ${row.kelas}" }
                 require(isValidFirestoreId(cleanOrtu)) { "UID Orang Tua tidak valid: $cleanOrtu" }
@@ -542,6 +601,137 @@ class TabunganRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, transaksiRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun koreksiTransaksi(
+        transaksiId: String,
+        newNominal: Long,
+        newJenis: JenisTransaksi,
+        newTanggalMillis: Long,
+        newKeterangan: String,
+    ): Result<Unit> {
+        val cleanKet = newKeterangan.trim().take(200)
+        val docPath = "transaksi/$transaksiId"
+        return try {
+            requireUserId()
+            require(isValidFirestoreId(transaksiId)) { "ID transaksi tidak valid." }
+            require(newNominal in 1L..100_000_000L) { "Nominal harus antara Rp 1 dan Rp 100.000.000." }
+
+            val trxRef = db.collection("transaksi").document(transaksiId)
+            val tanggalTimestamp = Timestamp(Date(newTanggalMillis))
+
+            db.runTransaction { transaction ->
+                val trxSnap = transaction.get(trxRef)
+                if (!trxSnap.exists()) {
+                    throw IllegalStateException("Data transaksi tidak ditemukan.")
+                }
+
+                val oldNominal = trxSnap.getLong("nominal") ?: 0L
+                val oldJenis = JenisTransaksi.fromWire(trxSnap.getString("jenis"))
+                val siswaId = trxSnap.getString("id_siswa").orEmpty()
+
+                if (isValidFirestoreId(siswaId)) {
+                    val siswaRef = db.collection("siswa").document(siswaId)
+                    val siswaSnap = transaction.get(siswaRef)
+                    if (siswaSnap.exists()) {
+                        val currentSaldo = siswaSnap.getLong("saldo") ?: 0L
+                        val oldDelta = if (oldJenis == JenisTransaksi.SETOR) -oldNominal else oldNominal
+                        val newDelta = if (newJenis == JenisTransaksi.SETOR) newNominal else -newNominal
+                        val adjustedSaldo = currentSaldo + oldDelta + newDelta
+
+                        if (adjustedSaldo < 0L) {
+                            throw IllegalArgumentException(
+                                "Koreksi ditolak karena saldo siswa akan menjadi negatif."
+                            )
+                        }
+                        if (adjustedSaldo > 1_000_000_000L) {
+                            throw IllegalArgumentException("Saldo siswa melebihi batas maksimal.")
+                        }
+                        transaction.update(
+                            siswaRef,
+                            mapOf(
+                                "saldo" to adjustedSaldo,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        )
+                    }
+                }
+
+                transaction.update(
+                    trxRef,
+                    mapOf(
+                        "nominal" to newNominal,
+                        "jenis" to newJenis.wireValue,
+                        "tanggal" to tanggalTimestamp,
+                        "keterangan" to cleanKet,
+                    )
+                )
+                null
+            }.await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteTransaksi(transaksiId: String): Result<Unit> {
+        val docPath = "transaksi/$transaksiId"
+        return try {
+            requireUserId()
+            require(isValidFirestoreId(transaksiId)) { "ID transaksi tidak valid." }
+
+            val trxRef = db.collection("transaksi").document(transaksiId)
+            db.runTransaction { transaction ->
+                val trxSnap = transaction.get(trxRef)
+                if (!trxSnap.exists()) {
+                    return@runTransaction null
+                }
+
+                val oldNominal = trxSnap.getLong("nominal") ?: 0L
+                val oldJenis = JenisTransaksi.fromWire(trxSnap.getString("jenis"))
+                val siswaId = trxSnap.getString("id_siswa").orEmpty()
+
+                if (isValidFirestoreId(siswaId)) {
+                    val siswaRef = db.collection("siswa").document(siswaId)
+                    val siswaSnap = transaction.get(siswaRef)
+                    if (siswaSnap.exists()) {
+                        val currentSaldo = siswaSnap.getLong("saldo") ?: 0L
+                        val revertDelta = if (oldJenis == JenisTransaksi.SETOR) -oldNominal else oldNominal
+                        val adjustedSaldo = currentSaldo + revertDelta
+
+                        if (adjustedSaldo < 0L) {
+                            throw IllegalArgumentException(
+                                "Tidak dapat membatalkan transaksi karena saldo siswa saat ini tidak mencukupi."
+                            )
+                        }
+                        if (adjustedSaldo > 1_000_000_000L) {
+                            throw IllegalArgumentException("Saldo siswa melebihi batas maksimal.")
+                        }
+                        transaction.update(
+                            siswaRef,
+                            mapOf(
+                                "saldo" to adjustedSaldo,
+                                "updatedAt" to FieldValue.serverTimestamp(),
+                            )
+                        )
+                    }
+                }
+
+                transaction.delete(trxRef)
+                null
+            }.await()
+
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, docPath)
             Result.failure(e)
         }
     }

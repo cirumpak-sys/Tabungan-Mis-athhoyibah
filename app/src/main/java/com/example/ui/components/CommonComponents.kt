@@ -27,6 +27,8 @@ import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -296,6 +298,8 @@ fun HeroBalanceCard(
 fun TransaksiItemCard(
     transaksi: Transaksi,
     showStudentName: Boolean = true,
+    onEditClick: (() -> Unit)? = null,
+    onDeleteClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val semanticColors = LocalSemanticFinanceColors.current
@@ -314,87 +318,134 @@ fun TransaksiItemCard(
             .fillMaxWidth()
             .testTag("transaksi_card_${transaksi.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Surface(
-                color = badgeBg,
-                shape = CircleShape,
-                modifier = Modifier.size(48.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isSetor) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
-                        contentDescription = if (isSetor) "Pemasukan setoran" else "Pengeluaran penarikan",
-                        tint = amountColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-            }
-
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    color = badgeBg,
+                    shape = CircleShape,
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Surface(
-                        color = badgeBg,
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text(
-                            text = if (isSetor) "Setor" else "Tarik",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = badgeTextColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isSetor) Icons.Default.ArrowDownward else Icons.Default.ArrowUpward,
+                            contentDescription = if (isSetor) "Pemasukan setoran" else "Pengeluaran penarikan",
+                            tint = amountColor,
+                            modifier = Modifier.size(24.dp)
                         )
                     }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = badgeBg,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = if (isSetor) "Setor" else "Tarik",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = badgeTextColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                        Text(
+                            text = formatTanggal(transaksi.tanggal, transaksi.createdAt),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (showStudentName) {
+                        Text(
+                            text = "${transaksi.nama_siswa} (${transaksi.kelas})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    if (transaksi.keterangan.isNotBlank()) {
+                        Text(
+                            text = transaksi.keterangan,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
                     Text(
-                        text = formatTanggal(transaksi.tanggal, transaksi.createdAt),
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "Dicatat oleh: ${transaksi.nama_guru.ifBlank { "Guru" }}",
+                        style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                if (showStudentName) {
-                    Text(
-                        text = "${transaksi.nama_siswa} (${transaksi.kelas})",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                if (transaksi.keterangan.isNotBlank()) {
-                    Text(
-                        text = transaksi.keterangan,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
                 Text(
-                    text = "Dicatat oleh: ${transaksi.nama_guru.ifBlank { "Guru" }}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "$prefix ${formatRupiah(transaksi.nominal)}",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = amountColor
                 )
             }
 
-            Text(
-                text = "$prefix ${formatRupiah(transaksi.nominal)}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = amountColor
-            )
+            if (onEditClick != null || onDeleteClick != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (onEditClick != null) {
+                        TextButton(
+                            onClick = onEditClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("koreksi_transaksi_${transaksi.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Koreksi")
+                        }
+                    }
+                    if (onDeleteClick != null) {
+                        TextButton(
+                            onClick = onDeleteClick,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("batal_transaksi_${transaksi.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Batalkan", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
         }
     }
 }
